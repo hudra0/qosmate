@@ -1,0 +1,2 @@
+# Preserve upstream line endings and whitespace in patch context.
+patches/*.patch -text -whitespace

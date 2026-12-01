@@ -1,0 +1,644 @@
+Use OpenWrt packages to manage the LuCI interface and its updates.
+
+--- a/htdocs/luci-static/resources/view/settings.js
++++ b/htdocs/luci-static/resources/view/settings.js
+@@ -3,122 +3,20 @@
+ 'require form';
+ 'require ui';
+ 'require uci';
+-'require rpc';
+ 'require fs';
+ 'require poll';
+ 'require tools.widgets as widgets';
+ 
+-const UI_VERSION = '1.2.0';
+-const UI_UPD_CHANNEL = 'release';
+-
+-var callInitAction = rpc.declare({
+-    object: 'luci',
+-    method: 'setInitAction',
+-    params: ['name', 'action'],
+-    expect: { result: false }
+-});
+-
+-function createStatusText(status, text) {
+-    var colors = {
+-        'current': '#4CAF50',  // Green
+-        'update': '#FF5252',   // Red
+-        'error': '#FFC107',    // Yellow
+-        'unknown': '#9E9E9E'   // Gray
+-    };
+-    
+-    var icons = {
+-        'current': '✓ ',
+-        'update': '↑ ',
+-        'error': '⚠ ',
+-        'unknown': '? '
+-    };
+-    
+-    return E('span', { 
+-        'style': 'color: ' + colors[status] + '; font-weight: bold; font-size: 13px;'
+-    }, icons[status] + text);
+-}
++const UI_VERSION = '@PKG_VERSION@';
++const UI_UPD_CHANNEL = 'package';
+ 
+ var healthCheckData = null;
+ var activeCakeType = null;
+-var versionInfo = {
+-    backend: { current: 'Unknown', latest: 'Unknown', channel: 'Unknown' },
+-    frontend: { current: 'Unknown', latest: 'Unknown', channel: 'Unknown' }
+-};
+-
+ // Check if Software Flow Offloading is enabled  
+ function isSfoEnabled() {
+     return uci.get('firewall', '@defaults[0]', 'flow_offloading') === '1';
+ }
+ 
+-function fetchVersionInfo() {
+-    return fs.exec_direct('/etc/init.d/qosmate', ['check_version'])
+-        .then(function(output) {
+-            // Check for API limit error
+-            if (output.includes('HTTP error 403') || output.includes('API rate limit exceeded')) {
+-                console.warn('GitHub API rate limit likely reached.');
+-
+-                // Try to parse current versions even if latest check failed due to rate limit
+-                const backendCurrentMatch = output.match(/Backend versions:[\s\S]*?Current version: (.+)/);
+-                const backendChannelMatch = output.match(/Backend versions:[\s\S]*?Update channel: (.+)/);
+-                const frontendCurrentMatch = output.match(/Frontend versions:[\s\S]*?Current version: (.+)/);
+-                const frontendChannelMatch = output.match(/Frontend versions:[\s\S]*?Update channel: (.+)/);
+-
+-                versionInfo = {
+-                    backend: {
+-                        current: backendCurrentMatch ? backendCurrentMatch[1].trim() : 'Unknown',
+-                        latest: 'API limit reached',
+-                        channel: backendChannelMatch ? backendChannelMatch[1].trim() : 'Unknown'
+-                    },
+-                    frontend: {
+-                        current: frontendCurrentMatch ? frontendCurrentMatch[1].trim() : 'Unknown',
+-                        latest: 'API limit reached',
+-                        channel: frontendChannelMatch ? frontendChannelMatch[1].trim() : 'Unknown'
+-                    }
+-                };
+-
+-            } else {
+-                 // Normal processing
+-                const backendCurrentMatch = output.match(/Backend versions:[\s\S]*?Current version: (.+)/);
+-                const backendLatestMatch = output.match(/Backend versions:[\s\S]*?Latest version: (.+)/);
+-                const backendChannelMatch = output.match(/Backend versions:[\s\S]*?Update channel: (.+)/);
+-
+-                const frontendCurrentMatch = output.match(/Frontend versions:[\s\S]*?Current version: (.+)/);
+-                const frontendLatestMatch = output.match(/Frontend versions:[\s\S]*?Latest version: (.+)/);
+-                const frontendChannelMatch = output.match(/Frontend versions:[\s\S]*?Update channel: (.+)/);
+-
+-                versionInfo = {
+-                    backend: {
+-                        current: backendCurrentMatch ? backendCurrentMatch[1].trim() : 'Unknown',
+-                        latest: backendLatestMatch ? backendLatestMatch[1].trim() : 'Unknown',
+-                        channel: backendChannelMatch ? backendChannelMatch[1].trim() : 'Unknown'
+-                    },
+-                    frontend: {
+-                        current: frontendCurrentMatch ? frontendCurrentMatch[1].trim() : 'Unknown',
+-                        latest: frontendLatestMatch ? frontendLatestMatch[1].trim() : 'Unknown',
+-                        channel: frontendChannelMatch ? frontendChannelMatch[1].trim() : 'Unknown'
+-                    }
+-                };
+-            }
+-
+-            return versionInfo;
+-        })
+-        .catch(function(error) {
+-            console.error('Error fetching version information:', error);
+-            // Keep previous info if available, otherwise set to error state
+-             if (versionInfo.backend.current === 'Unknown' && versionInfo.frontend.current === 'Unknown') {
+-                versionInfo = {
+-                    backend: { current: 'Unknown', latest: 'Error', channel: 'Unknown' },
+-                    frontend: { current: 'Unknown', latest: 'Error', channel: 'Unknown' }
+-                };
+-            } else {
+-                 versionInfo.backend.latest = 'Error';
+-                 versionInfo.frontend.latest = 'Error';
+-            }
+-
+-            return versionInfo;
+-        });
+-}
+-
+ return view.extend({
+     handleSaveApply: function(ev) {
+         return this.handleSave(ev)
+@@ -147,7 +45,6 @@ return view.extend({
+             uci.load('qosmate'),
+             uci.load('firewall'),
+             this.fetchHealthCheck(),
+-            fetchVersionInfo(),
+             fs.read('/tmp/qosmate/cake_type').then(function(res) {
+                 activeCakeType = (res || '').trim() || null;
+             }).catch(function() { activeCakeType = null; })
+@@ -198,287 +95,10 @@ return view.extend({
+             _('For detailed setup instructions and advanced configuration options, please check the ') + 
+             '<a href="https://github.com/hudra0/qosmate/blob/main/README.md" target="_blank" style="color: #1976d2; text-decoration: none;">README</a>.');
+ 
+-        s_info = m.section(form.NamedSection, 'global', 'global', _('Version & Updates'));
+-        s_info.anonymous = true;
+-
+-        // Version information
+-        o = s_info.option(form.DummyValue, '_version', _('Version Information'));
+-        o.rawhtml = true;
+-        o.render = function(section_id) {
+-            // Determine if an update is available for backend
+-            var backendUpdateAvailable = versionInfo.backend.current !== versionInfo.backend.latest &&
+-                                         versionInfo.backend.current !== 'Unknown' &&
+-                                         versionInfo.backend.latest !== 'Unknown' &&
+-                                         versionInfo.backend.latest !== 'API limit reached' &&
+-                                         versionInfo.backend.latest !== 'Error';
+-
+-            // Determine if an update is available for frontend
+-            var frontendUpdateAvailable = versionInfo.frontend.current !== versionInfo.frontend.latest &&
+-                                          versionInfo.frontend.current !== 'Unknown' &&
+-                                          versionInfo.frontend.latest !== 'Unknown' &&
+-                                          versionInfo.frontend.latest !== 'API limit reached' &&
+-                                          versionInfo.frontend.latest !== 'Error';
+-
+-            var container = E('div');
+-            
+-            // Create each component section
+-            function createComponentSection(title, info) {
+-                var section = E('div', { 'style': 'display: flex; align-items: center; margin-bottom: 8px;' });                
+-                var titleEl = E('div', { 
+-                    'style': 'display: inline-block; min-width: 75px; font-weight: bold; margin-right: 1px;'
+-                }, title);
+-                
+-                section.appendChild(titleEl);
+-
+-                var channelEl = E('div', {
+-                    'style': 'display: inline-block; min-width: 70px; color: #888; margin-right: 15px;'
+-                }, [
+-                    E('span', { 'style': 'font-family: monospace;' }, 'Channel: ' + info.channel)
+-                ]);
+-                
+-                section.appendChild(channelEl);
+-                
+-                function isLikelyCommitHash(s) {
+-                    // Check if string is a hex string longer than 10 chars.
+-                    return typeof s === 'string' && s.length > 10 && /^[a-fA-F0-9]+$/.test(s);
+-                }
+-                
+-                var currentVersionText = isLikelyCommitHash(info.current) ? info.current.substring(0, 7) : info.current;
+-                var latestVersionText = isLikelyCommitHash(info.latest) ? info.latest.substring(0, 7) : info.latest;
+-                
+-                var versionInfo = E('div', { 'style': 'display: inline-block; margin-right: 10px;' }, [
+-                    currentVersionText, 
+-                    ' → ',
+-                    E('span', { 
+-                        'style': (title === 'Backend' && backendUpdateAvailable) || 
+-                                 (title === 'Frontend' && frontendUpdateAvailable) ? 
+-                                 'color: #ff7d7d; font-weight: bold;' : ''
+-                    }, latestVersionText)
+-                ]);
+-                
+-                section.appendChild(versionInfo);
+-                
+-                var statusType = '';
+-                var statusText = '';
+-
+-                if ((title === 'Backend' && backendUpdateAvailable) || 
+-                    (title === 'Frontend' && frontendUpdateAvailable)) {
+-                    statusType = 'update';
+-                    statusText = _('UPDATE AVAILABLE');
+-                } else if (info.latest === 'API limit reached') {
+-                    statusType = 'error';
+-                    statusText = _('API LIMIT');
+-                } else if (info.latest === 'Error') {
+-                    statusType = 'error';
+-                    statusText = _('ERROR');
+-                } else if (info.current !== 'Unknown' && info.latest !== 'Unknown') {
+-                    statusType = 'current';
+-                    statusText = _('CURRENT');
+-                } else {
+-                    statusType = 'unknown';
+-                    statusText = _('UNKNOWN');
+-                }
+-                
+-                section.appendChild(createStatusText(statusType, statusText));
+-                
+-                return section;
+-            }
+-            
+-            // Create component sections
+-            container.appendChild(createComponentSection('Backend', versionInfo.backend));
+-            container.appendChild(createComponentSection('Frontend', versionInfo.frontend));
+-            
+-            // Add the update button if updates are available
+-            if (backendUpdateAvailable || frontendUpdateAvailable) {
+-                var buttonContainer = E('div', { 'style': 'margin-top: 10px;' });
+-                
+-                var updateButton = E('button', {
+-                    'class': 'cbi-button cbi-button-apply',
+-                    'click': ui.createHandlerFn(this, function() {
+-                        // Create update wizard modal
+-                        var updateOptions = [];
+-                        
+-                        if (backendUpdateAvailable) {
+-                            updateOptions.push({
+-                                name: 'backend',
+-                                title: _('Backend'),
+-                                current: versionInfo.backend.current,
+-                                latest: versionInfo.backend.latest
+-                            });
+-                        }
+-                        
+-                        if (frontendUpdateAvailable) {
+-                            updateOptions.push({
+-                                name: 'frontend',
+-                                title: _('Frontend'),
+-                                current: versionInfo.frontend.current,
+-                                latest: versionInfo.frontend.latest
+-                            });
+-                        }
+-                        
+-                        var modalContent = [
+-                            E('h4', {}, _('Update QoSmate Components')),
+-                            E('p', {}, _('Select components to update:'))
+-                        ];
+-                        
+-                        var checkboxes = {};
+-                        updateOptions.forEach(function(option) {
+-                            var checkbox = E('input', { 
+-                                'type': 'checkbox',
+-                                'id': 'update_' + option.name,
+-                                'name': 'update_' + option.name,
+-                                'checked': 'checked'
+-                            });
+-                            
+-                            checkboxes[option.name] = checkbox;
+-                            
+-                            modalContent.push(
+-                                E('div', { 'class': 'cbi-value' }, [
+-                                    E('label', { 'class': 'cbi-value-title', 'for': 'update_' + option.name }, option.title),
+-                                    E('div', { 'class': 'cbi-value-field' }, [
+-                                        checkbox,
+-                                        ' ',
+-                                        option.current,
+-                                        ' → ',
+-                                        E('span', { 'style': 'color: #ff7d7d; font-weight: bold;' }, option.latest)
+-                                    ])
+-                                ])
+-                            );
+-                        });
+-                        
+-                        // Update channel info
+-                        modalContent.push(
+-                            E('div', { 'class': 'cbi-value' }, [
+-                                E('label', { 'class': 'cbi-value-title' }, _('Update Channel')),
+-                                E('div', { 'class': 'cbi-value-field' }, [
+-                                    E('span', {}, versionInfo.backend.channel === versionInfo.frontend.channel ? 
+-                                        versionInfo.backend.channel : 
+-                                        _('%s (Backend) / %s (Frontend)').format(versionInfo.backend.channel, versionInfo.frontend.channel)),
+-                                    E('div', { 'style': 'font-size: 90%; color: #888; margin-top: 5px;' }, 
+-                                      _('To change the update channel, go to the Advanced tab'))
+-                                ])
+-                            ])
+-                        );
+-                        
+-                        // Add buttons
+-                        modalContent.push(
+-                            E('div', { 'class': 'right' }, [
+-                                E('button', {
+-                                    'class': 'btn',
+-                                    'click': ui.hideModal
+-                                }, _('Cancel')),
+-                                ' ',
+-                                E('button', {
+-                                    'class': 'cbi-button cbi-button-positive',
+-                                    'click': ui.createHandlerFn(this, function() {
+-                                        var componentsToUpdate = [];
+-                                        
+-                                        updateOptions.forEach(function(option) {
+-                                            if (checkboxes[option.name].checked) {
+-                                                componentsToUpdate.push(option.name);
+-                                            }
+-                                        });
+-                                        
+-                                        if (componentsToUpdate.length === 0) {
+-                                            ui.hideModal();
+-                                            return;
+-                                        }
+-                                        
+-                                        ui.showModal(_('Updating QoSmate'), [
+-                                            E('p', { 'class': 'spinning' }, _('Please wait while QoSmate is being updated...'))
+-                                        ]);
+-                                        
+-                                        // Use the current channel from versionInfo
+-                                        var selectedChannel;
+-                                        if (versionInfo.backend.channel === versionInfo.frontend.channel) {
+-                                            selectedChannel = versionInfo.backend.channel;
+-                                        } else {
+-                                            // If channels are mixed, show a confirmation dialog
+-                                            if (!confirm(_('Components are using different update channels (%s/%s). Continue with %s channel?')
+-                                                         .format(versionInfo.backend.channel, versionInfo.frontend.channel, versionInfo.backend.channel))) {
+-                                                ui.hideModal();
+-                                                return;
+-                                            }
+-                                            selectedChannel = versionInfo.backend.channel;
+-                                        }
+-                                        
+-                                        var updateArgs = ['update'];
+-                                        
+-                                        // Add component selection if not updating both components
+-                                        if (componentsToUpdate.length === 1) {
+-                                            updateArgs.push('-c', componentsToUpdate[0]);
+-                                        } 
+-                                        
+-                                        // Add channel selection
+-                                        updateArgs.push('-v', selectedChannel);
+-                                        
+-                                        console.log('Executing update command:', '/etc/init.d/qosmate', updateArgs);
+-                                        
+-                                        return fs.exec_direct('/etc/init.d/qosmate', updateArgs)
+-                                            .then(function(result) {
+-                                                console.log('Update command result:', result);
+-                                                // If result contains error messages, treat it as an error
+-                                                if (result && (result.includes('error') || result.includes('Error') || result.includes('failed'))) {
+-                                                    ui.hideModal();
+-                                                    ui.addNotification(null, E('p', _('Update process encountered issues: %s').format(result)), 'warning');
+-                                                    return;
+-                                                }
+-                                                
+-                                                // Simulate update completion after 5 seconds
+-                                                setTimeout(function() {
+-                                                    ui.hideModal();
+-                                                    ui.addNotification(null, E('p', _('QoSmate updated successfully.')), 'success');
+-                                                    window.setTimeout(function() { 
+-                                                        location.reload(); 
+-                                                    }, 1000);
+-                                                }, 5000);
+-                                            })
+-                                            .catch(function(err) {
+-                                                console.error('Update error:', err);
+-                                                ui.hideModal();
+-                                                
+-                                                var errorMessage = _('Failed to update QoSmate');
+-                                                
+-                                                if (err) {
+-                                                    if (typeof err === 'string') {
+-                                                        errorMessage += ': ' + err;
+-                                                    } else if (err.message) {
+-                                                        errorMessage += ': ' + err.message;
+-                                                    } else {
+-                                                        errorMessage += ': ' + JSON.stringify(err);
+-                                                    }
+-                                                }
+-                                                
+-                                                if (selectedChannel === 'snapshot') {
+-                                                    errorMessage += '. ' + _('Note: The "snapshot" channel might not be available in the current repository configuration.');
+-                                                }
+-                                                
+-                                                ui.addNotification(null, E('p', errorMessage), 'error');
+-                                            });
+-                                    })
+-                                }, _('Update Now'))
+-                            ])
+-                        );
+-                        
+-                        ui.showModal(_('QoSmate Update'), modalContent);
+-                    })
+-                }, [
+-                    E('span', { 'class': 'cbi-button-icon cbi-icon-reload' }),
+-                    ' ',
+-                    _('Update QoSmate')
+-                ]);
+-                
+-                buttonContainer.appendChild(updateButton);
+-                container.appendChild(buttonContainer);
+-            }
+-            
+-            return E('div', { 'class': 'cbi-value' }, [
+-                E('label', { 'class': 'cbi-value-title' }, _('Version Information')),
+-                E('div', { 'class': 'cbi-value-field' }, [
+-                    container
+-                ])
+-            ]);
+-        };        
++        s_info = m.section(form.NamedSection, 'global', 'global', _('Installed package'));
++        o = s_info.option(form.DummyValue, '_version', _('LuCI interface'),
++            _('Manage updates for qosmate and luci-app-qosmate with apk or in System → Software.'));
++        o.cfgvalue = function() { return UI_VERSION; };
+ 
+         // Section, also targeting 'global' but with a UI title for grouping
+         s_status = m.section(form.NamedSection, 'global', 'global', _('Service Status & Control'));
+@@ -557,7 +177,7 @@ return view.extend({
+                     E('button', {
+                         'class': buttonStyle + ' cbi-button-apply',
+                         'click': ui.createHandlerFn(this, function() {
+-                            return fs.exec_direct('/etc/init.d/qosmate', ['start'])
++                            return fs.exec_direct('/etc/init.d/qosmate', ['activate'])
+                                 .then(function() {
+                                     ui.addNotification(null, E('p', _('QoSmate started')), 'success');
+                                     window.setTimeout(function() { location.reload(); }, 1000);
+@@ -689,16 +309,10 @@ return view.extend({
+                                                             ui.hideModal();
+                                                             ui.addNotification(null, E('p', _('Invalid rates for HFSC. Please set non-zero values manually.')), 'error');
+                                                         } else {
+-                                                            uci.set('qosmate', 'settings', 'DOWNRATE', downrateValue.toString());
+-                                                            uci.set('qosmate', 'settings', 'UPRATE', uprateValue.toString());
+-                                                            
+-                                                            uci.save()
+-                                                            .then(() => {
+-                                                                return fs.exec_direct('/etc/init.d/qosmate', ['restart']);
+-                                                            })
++                                                            return fs.exec_direct('/etc/init.d/qosmate', ['activate'])
+                                                             .then(() => {
+                                                                 ui.hideModal();
+-                                                                ui.addNotification(null, E('p', _('QoSmate settings updated and service restarted.')), 'success');
++                                                                ui.addNotification(null, E('p', _('QoSmate settings applied and service started.')), 'success');
+                                                                 window.setTimeout(function() {
+                                                                     location.reload();
+                                                                 }, 2000);
+--- a/htdocs/luci-static/resources/view/advanced.js
++++ b/htdocs/luci-static/resources/view/advanced.js
+@@ -140,9 +140,6 @@ return view.extend({
+             return opt;
+         }
+ 
+-        o = s.option(form.Flag, 'PRESERVE_CONFIG_FILES', _('Preserve Config Files'), _('Preserve configuration files during system upgrade'));
+-        o.rmempty = false;
+-
+         o = s.option(form.Flag, 'WASHDSCPUP', _('Wash DSCP Egress'), _('Sets DSCP to CS0 for outgoing packets after classification'));
+         o.rmempty = false;
+ 
+@@ -286,139 +283,6 @@ return view.extend({
+         o.placeholder = _('Auto');
+         o.rmempty = true;
+ 
+-        // Update settings
+-        s = m.section(form.NamedSection, 'global', 'global', _('Update Settings'));
+-        s.anonymous = true;
+-
+-        // Display current update channels
+-        o = s.option(form.DummyValue, '_update_channels', _('Current Update Channels'));
+-        o.rawhtml = true;
+-        o.cfgvalue = function(section_id) {
+-            return null;
+-        };
+-        o.write = function() {};
+-        o.remove = function() {};
+-        o.renderWidget = function() {
+-            return Promise.all([
+-                fs.exec_direct('/etc/init.d/qosmate', ['check_version'])
+-            ]).then(function(res) {
+-                var output = res[0];
+-                
+-                const backendChannelMatch = output.match(/Backend versions:[\s\S]*?Update channel: (.+)/);
+-                const frontendChannelMatch = output.match(/Frontend versions:[\s\S]*?Update channel: (.+)/);
+-                
+-                var backendChannel = backendChannelMatch ? backendChannelMatch[1].trim() : 'Unknown';
+-                var frontendChannel = frontendChannelMatch ? frontendChannelMatch[1].trim() : 'Unknown';
+-                
+-                var tableContainer = E('div', { 'class': 'stats-table-container' });
+-                var table = E('table', { 'class': 'table cbi-section-table' });
+-                
+-                var headerRow = E('tr', { 'class': 'tr table-titles' });
+-                headerRow.appendChild(E('th', { 'class': 'th' }, _('Component')));
+-                headerRow.appendChild(E('th', { 'class': 'th' }, _('Channel')));
+-                table.appendChild(headerRow);
+-                
+-                var backendRow = E('tr', { 'class': 'tr' });
+-                backendRow.appendChild(E('td', { 'class': 'td' }, _('Backend')));
+-                backendRow.appendChild(E('td', { 'class': 'td' }, backendChannel));
+-                table.appendChild(backendRow);
+-                
+-                var frontendRow = E('tr', { 'class': 'tr' });
+-                frontendRow.appendChild(E('td', { 'class': 'td' }, _('Frontend')));
+-                frontendRow.appendChild(E('td', { 'class': 'td' }, frontendChannel));
+-                table.appendChild(frontendRow);
+-                
+-                tableContainer.appendChild(table);
+-                
+-                return E('div', {}, [
+-                    tableContainer,
+-                    E('div', { 'style': 'margin-top: 10px' }, [
+-                        E('button', {
+-                            'class': 'cbi-button cbi-button-neutral',
+-                            'click': ui.createHandlerFn(this, function() {
+-                                ui.showModal(_('Change Update Channel'), [
+-                                    E('p', {}, _('Select the update channel for QoSmate:')),
+-                                    E('div', { 'class': 'cbi-value' }, [
+-                                        E('div', { 'class': 'cbi-value-title' }, _('Channel')),
+-                                        E('div', { 'class': 'cbi-value-field' }, [
+-                                            E('select', { 'id': 'change_channel', 'class': 'cbi-input-select' }, [
+-                                                E('option', { 
+-                                                    'value': 'release', 
+-                                                    'selected': backendChannel === 'release' && frontendChannel === 'release'
+-                                                }, _('Release (stable)')),
+-                                                E('option', { 
+-                                                    'value': 'snapshot',
+-                                                    'selected': backendChannel === 'snapshot' && frontendChannel === 'snapshot'
+-                                                }, _('Snapshot (latest from main)'))
+-                                            ])
+-                                        ])
+-                                    ]),
+-                                    E('div', { 'class': 'right' }, [
+-                                        E('button', {
+-                                            'class': 'btn',
+-                                            'click': ui.hideModal
+-                                        }, _('Cancel')),
+-                                        ' ',
+-                                        E('button', {
+-                                            'class': 'cbi-button cbi-button-positive',
+-                                            'click': ui.createHandlerFn(this, function() {
+-                                                var channelSelect = document.querySelector('.modal [id="change_channel"]');
+-                                                var selectedChannel = channelSelect ? channelSelect.value : 'release';
+-                                                
+-                                                ui.showModal(_('Changing Update Channel'), [
+-                                                    E('p', { 'class': 'spinning' }, _('Please wait while the update channel is being changed...'))
+-                                                ]);
+-                                                
+-                                                // Need to update both components to change channel
+-                                                var updateArgs = ['update', '-f', '-v', selectedChannel];
+-                                                
+-                                                console.log('Executing channel change:', '/etc/init.d/qosmate', updateArgs);
+-                                                
+-                                                return fs.exec_direct('/etc/init.d/qosmate', updateArgs)
+-                                                    .then(function(result) {
+-                                                        console.log('Channel change result:', result);
+-                                                        
+-                                                        if (result && (result.includes('error') || result.includes('Error') || result.includes('failed'))) {
+-                                                            ui.hideModal();
+-                                                            ui.addNotification(null, E('p', _('Update channel change encountered issues: %s').format(result)), 'warning');
+-                                                            return;
+-                                                        }
+-                                                        
+-                                                        ui.hideModal();
+-                                                        ui.addNotification(null, E('p', _('Update channel changed to %s. Reloading page...').format(selectedChannel)), 'success');
+-                                                        
+-                                                        window.setTimeout(function() { 
+-                                                            location.reload(); 
+-                                                        }, 2000);
+-                                                    })
+-                                                    .catch(function(err) {
+-                                                        console.error('Channel change error:', err);
+-                                                        ui.hideModal();
+-                                                        
+-                                                        var errorMessage = _('Failed to change update channel');
+-                                                        if (err) {
+-                                                            if (typeof err === 'string') {
+-                                                                errorMessage += ': ' + err;
+-                                                            } else if (err.message) {
+-                                                                errorMessage += ': ' + err.message;
+-                                                            } else {
+-                                                                errorMessage += ': ' + JSON.stringify(err);
+-                                                            }
+-                                                        }
+-                                                        
+-                                                        ui.addNotification(null, E('p', errorMessage), 'error');
+-                                                    });
+-                                            })
+-                                        }, _('Change Channel'))
+-                                    ])
+-                                ]);
+-                            })
+-                        }, _('Change Update Channel'))
+-                    ])
+-                ]);
+-            });
+-        };
+-
+             return m.render();
+         });
+     }
+--- a/htdocs/luci-static/resources/view/custom_rules.js
++++ b/htdocs/luci-static/resources/view/custom_rules.js
+@@ -4,14 +4,6 @@
+ 'require ui';
+ 'require uci';
+ 'require fs';
+-'require rpc';
+-
+-var callInitAction = rpc.declare({
+-    object: 'luci',
+-    method: 'setInitAction',
+-    params: ['name', 'action'],
+-    expect: { result: false }
+-});
+ 
+ return view.extend({
+     handleSaveApply: function(ev) {
+@@ -20,7 +12,7 @@ return view.extend({
+                 return ui.changes.apply();
+             })
+             .then(() => {
+-                return callInitAction('qosmate', 'restart');
++                return fs.exec_direct('/etc/init.d/qosmate', ['restart']);
+             })
+             .then(() => {
+                 ui.addNotification(null, E('p', _('All rules have been saved and applied.')), 'success');
+@@ -89,7 +81,7 @@ return view.extend({
+                                     return ui.changes.apply();
+                                 })
+                                 .then(() => {
+-                                    return callInitAction('qosmate', 'restart');
++                                    return fs.exec_direct('/etc/init.d/qosmate', ['restart']);
+                                 })
+                                 .then(() => {
+                                     ui.hideModal();
