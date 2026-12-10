@@ -1514,7 +1514,7 @@ Where:
 
 ### TC library layout
 
-Traffic control setup lives under `/etc/qosmate.d/`:
+Traffic control setup lives under `/usr/lib/qosmate/`:
 
 - `qosmate-lib-tc.sh` — shared primitives (overhead/link params, IFB/ctinfo, direction enable/disable) and orchestration via `setup_tc`
 - Mode libraries loaded on demand by root qdisc:

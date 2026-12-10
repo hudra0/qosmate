@@ -231,17 +231,17 @@ setup_ingress_path() {
 load_mode_lib() {
     case "$1" in
         cake)
-            : "${QOSMATE_LIB_CAKE:=/etc/qosmate.d/qosmate-lib-cake.sh}"
+            : "${QOSMATE_LIB_CAKE:=/usr/lib/qosmate/qosmate-lib-cake.sh}"
             # shellcheck source=/dev/null
             . "$QOSMATE_LIB_CAKE" || { error_out "Failed to load CAKE library '$QOSMATE_LIB_CAKE'."; exit 1; }
             ;;
         htb)
-            : "${QOSMATE_LIB_HTB:=/etc/qosmate.d/qosmate-lib-htb.sh}"
+            : "${QOSMATE_LIB_HTB:=/usr/lib/qosmate/qosmate-lib-htb.sh}"
             # shellcheck source=/dev/null
             . "$QOSMATE_LIB_HTB" || { error_out "Failed to load HTB library '$QOSMATE_LIB_HTB'."; exit 1; }
             ;;
         hfsc|hybrid)
-            : "${QOSMATE_LIB_HFSC_HYBRID:=/etc/qosmate.d/qosmate-lib-hfsc-hybrid.sh}"
+            : "${QOSMATE_LIB_HFSC_HYBRID:=/usr/lib/qosmate/qosmate-lib-hfsc-hybrid.sh}"
             # shellcheck source=/dev/null
             . "$QOSMATE_LIB_HFSC_HYBRID" ||
                 { error_out "Failed to load HFSC library '$QOSMATE_LIB_HFSC_HYBRID'."; exit 1; }

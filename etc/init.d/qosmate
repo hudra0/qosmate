@@ -53,10 +53,11 @@ TMP_CFG_FILE=$TMP_CFG_DIR/qosmate
 QOSMATE_DEFAULTS_FILE=${QOSMATE_D}/qosmate-defaults
 QOSMATE_CUSTOM_RULES_FILE=${QOSMATE_D}/custom_rules.nft
 QOSMATE_INLINE_RULES_FILE=${QOSMATE_D}/inline_dscptag.nft
-QOSMATE_LIB_TC=${QOSMATE_D}/qosmate-lib-tc.sh
-QOSMATE_LIB_HFSC_HYBRID=${QOSMATE_D}/qosmate-lib-hfsc-hybrid.sh
-QOSMATE_LIB_CAKE=${QOSMATE_D}/qosmate-lib-cake.sh
-QOSMATE_LIB_HTB=${QOSMATE_D}/qosmate-lib-htb.sh
+QOSMATE_LIB_DIR=/usr/lib/qosmate
+QOSMATE_LIB_TC=${QOSMATE_LIB_DIR}/qosmate-lib-tc.sh
+QOSMATE_LIB_HFSC_HYBRID=${QOSMATE_LIB_DIR}/qosmate-lib-hfsc-hybrid.sh
+QOSMATE_LIB_CAKE=${QOSMATE_LIB_DIR}/qosmate-lib-cake.sh
+QOSMATE_LIB_HTB=${QOSMATE_LIB_DIR}/qosmate-lib-htb.sh
 
 export QOSMATE_LIB_TC QOSMATE_LIB_HFSC_HYBRID QOSMATE_LIB_CAKE QOSMATE_LIB_HTB
 QOSMATE_RUN_DIR=/tmp/qosmate

@@ -80,7 +80,7 @@ SFO_ENABLED=0
 FIRST500MS=$((DOWNRATE * 500 / 8))
 FIRST10S=$((DOWNRATE * 10000 / 8))
 
-: "${QOSMATE_LIB_TC:=/etc/qosmate.d/qosmate-lib-tc.sh}"
+: "${QOSMATE_LIB_TC:=/usr/lib/qosmate/qosmate-lib-tc.sh}"
 # shellcheck source=/dev/null
 . "$QOSMATE_LIB_TC" || { error_out "Failed to load TC library '$QOSMATE_LIB_TC'."; exit 1; }
 
