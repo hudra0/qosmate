@@ -3,8 +3,8 @@
 # Dynamically adjusts bandwidth based on latency measurements
 # Managed by procd - runs in foreground
 #
-# Usage: /etc/qosmate-autorate.sh run
-#        /etc/qosmate-autorate.sh status
+# Usage: /usr/lib/qosmate/qosmate-autorate.sh run
+#        /usr/lib/qosmate/qosmate-autorate.sh status
 
 # shellcheck disable=SC3043,SC2034,SC1091,SC1090
 
@@ -239,7 +239,7 @@ run_daemon() {
     load_autorate_config || { log_autorate "ERROR: Failed to load config"; exit 1; }
     
     # Load TC update functions
-    local AUTORATE_TC_SCRIPT="/etc/qosmate-autorate-tc.sh"
+    local AUTORATE_TC_SCRIPT="/usr/lib/qosmate/qosmate-autorate-tc.sh"
     if [ -f "$AUTORATE_TC_SCRIPT" ]; then
         . "$AUTORATE_TC_SCRIPT"
     else
