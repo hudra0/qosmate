@@ -51,7 +51,6 @@ Install the QoSmate backend (which contains a main script/init script/hotplug an
 ```bash
 LATEST_TAG=$(uclient-fetch -O - https://api.github.com/repos/hudra0/qosmate/releases/latest 2>/dev/null | grep -o '"tag_name":"[^"]*' | sed 's/"tag_name":"//') && \
 uclient-fetch -O /etc/init.d/qosmate https://raw.githubusercontent.com/hudra0/qosmate/$LATEST_TAG/etc/init.d/qosmate && chmod +x /etc/init.d/qosmate && \
-uclient-fetch -O /etc/qosmate.sh https://raw.githubusercontent.com/hudra0/qosmate/$LATEST_TAG/etc/qosmate.sh && chmod +x /etc/qosmate.sh && \
 [ ! -f /etc/config/qosmate ] && uclient-fetch -O /etc/config/qosmate https://raw.githubusercontent.com/hudra0/qosmate/$LATEST_TAG/etc/config/qosmate; \
 /etc/init.d/qosmate enable
 ```
@@ -1272,7 +1271,7 @@ To remove QoSmate from your OpenWrt router:
 ```
 2. Remove the QoSmate files:
 ```
-rm /etc/init.d/qosmate /etc/qosmate.sh /etc/config/qosmate
+rm -r /etc/init.d/qosmate /usr/lib/qosmate /usr/share/qosmate /etc/config/qosmate
 ```
 3. Remove the LuCI frontend files:
 ```
@@ -1522,7 +1521,7 @@ Traffic control setup lives under `/usr/lib/qosmate/`:
   - `qosmate-lib-cake.sh`
   - `qosmate-lib-htb.sh`
 
-`/etc/qosmate.sh` sources the shared TC library and calls `setup_tc` after nftables rules are in place.
+`qosmate.sh` in the same directory sources the shared TC library and calls `setup_tc` after nftables rules are in place.
 
 ### Hardware Compatibility
 
