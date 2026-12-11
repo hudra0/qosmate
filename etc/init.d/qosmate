@@ -313,25 +313,37 @@ print_file_list() {
     :
 }
 
-# Saves a copy of manually modified backend files which this version moves out of /etc.
-# The updater makes such a copy for files it overwrites, but deletes files which are no longer in the file list.
-backup_modified_legacy_files() {
-    local file reg_md5 curr_md5 mod_files_bk_dir="/tmp/qosmate_old_modified_files"
+# Handles backend files in old paths under /etc which fail the md5 check, before the new version is installed.
+# - Saves a copy of manually modified files. The updater only does that for files which it overwrites.
+# - Removes the files from the registry. The updater of v1.6.2 and older tries to overwrite every registered file
+#   which fails the md5 check, also when the new version does not have it under that path, and then aborts.
+unregister_modified_legacy_files() {
+    local file reg_md5 curr_md5 unreg_files='' reg_file="$QOSMATE_FILES_REG_PATH_BACKEND" \
+        tmp_file="/tmp/qosmate_reg_tmp" mod_files_bk_dir="/tmp/qosmate_old_modified_files"
 
-    [ -s "$QOSMATE_FILES_REG_PATH_BACKEND" ] || return 0
+    [ -s "$reg_file" ] || return 0
 
     for file in $QOSMATE_LEGACY_FILES_BACKEND; do
-        [ -f "$file" ] || continue
-        reg_md5="$(awk -v f="$file" '$2 == f {print $1; exit}' "$QOSMATE_FILES_REG_PATH_BACKEND")"
+        reg_md5="$(awk -v f="$file" '$2 == f {print $1; exit}' "$reg_file")"
         [ -n "$reg_md5" ] || continue
-        curr_md5="$(md5sum "$file")" && [ "${curr_md5%% *}" != "$reg_md5" ] || continue
-        log_msg -warn "File '$file' was manually modified - this version installs it to a new path and deletes the old file."
-        if try_mkdir -p "$mod_files_bk_dir" && cp "$file" "${mod_files_bk_dir}/${file##*/}"; then
-            log_msg "Saved a backup copy of manually modified file to ${mod_files_bk_dir}/${file##*/}"
-        else
-            log_msg -warn "Can not create a backup copy of manually modified file '$file'."
+        if [ -f "$file" ]; then
+            curr_md5="$(md5sum "$file")" && [ "${curr_md5%% *}" != "$reg_md5" ] || continue
+            log_msg -warn "File '$file' was manually modified - this version installs it to a new path and deletes the old file."
+            if try_mkdir -p "$mod_files_bk_dir" && cp "$file" "${mod_files_bk_dir}/${file##*/}"; then
+                log_msg "Saved a backup copy of manually modified file to ${mod_files_bk_dir}/${file##*/}"
+            else
+                log_msg -warn "Can not create a backup copy of manually modified file '$file'."
+            fi
         fi
+        unreg_files="$unreg_files $file"
     done
+
+    [ -n "$unreg_files" ] || return 0
+    awk -v unreg="$unreg_files" '
+        BEGIN { n = split(unreg, paths); for (i = 1; i <= n; i++) skip[paths[i]] }
+        !($2 in skip)
+    ' "$reg_file" > "$tmp_file" && mv "$tmp_file" "$reg_file" ||
+        { rm -f "$tmp_file"; error_out "Failed to unregister modified files."; return 1; }
     :
 }
 
@@ -356,7 +368,7 @@ remove_legacy_files() {
 #   post_update_2 should be called via '/bin/sh "$QOSMATE_SERVICE_PATH" post_update_2' *after* new version is installed
 # This allows flexibility when adding new features etc.
 post_update_1() {
-    backup_modified_legacy_files
+    unregister_modified_legacy_files
     # <do something...>
     return $?
 }
