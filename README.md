@@ -1531,6 +1531,12 @@ While QoSmate works on most OpenWrt devices, some older devices or specific hard
 
 Contributions to QoSmate are welcome! Please submit issues and pull requests on the GitHub repository.
 
+### Repository layout
+
+Some files are installed to a different path than they have in this repository. `file_fixups.txt` lists them and the updater applies the list during installation. For example, `etc/qosmate.sh` is installed as `/usr/lib/qosmate/qosmate.sh`, and `etc/config/qosmate` holds the default config and is installed as `/usr/share/qosmate/qosmate-defaults`. All other files are installed to the path they have in the repository.
+
+`etc/qosmate.sh` and `etc/config/qosmate` have to stay where they are. The updater of v1.1.0 and older and the install commands of earlier versions of this README download them from these paths.
+
 ## Acknowledgements
 
 QoSmate is inspired by and builds upon the work of SimpleHFSCgamerscript, SQM, cake-qos-simple, qosify and DSCPCLASSIFY. I thank all contributors and the OpenWrt community for their valuable insights and contributions.
