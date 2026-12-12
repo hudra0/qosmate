@@ -1,0 +1,6 @@
+#!/bin/sh
+
+[ "$ACTION" = ifup ] && [ -n "$DEVICE" ] || exit 0
+[ "$(uci -q get qosmate.global.enabled)" = 1 ] || exit 0
+[ "$(uci -q get qosmate.settings.WAN)" = "$DEVICE" ] || exit 0
+/etc/init.d/qosmate restart

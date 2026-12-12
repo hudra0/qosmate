@@ -1,0 +1,20 @@
+#!/bin/sh
+
+# apk can stage replacements for files the legacy installer put under /etc.
+# Adopt software files only. The existing UCI configuration and NFT rules are user data.
+if [ "${PKG_UPGRADE:-0}" != 1 ]; then
+    for path in /etc/init.d/qosmate /etc/init.d/qosmate-autorate \
+            /etc/qosmate.sh /etc/qosmate-autorate.sh /etc/qosmate-autorate-tc.sh \
+            /etc/qosmate.d/qosmate-defaults /etc/hotplug.d/iface/13-qosmateHotplug; do
+        [ ! -f "$path.apk-new" ] || mv "$path.apk-new" "$path" || exit 1
+    done
+fi
+
+# Remove exactly the backup entries written by the legacy service.
+if [ -f /etc/sysupgrade.conf ]; then
+    sed -i -e '\|^/etc/qosmate\.sh$|d' -e '\|^/etc/init\.d/qosmate$|d' \
+        -e '\|^/etc/hotplug\.d/iface/13-qosmateHotplug$|d' \
+        -e '\|^/etc/qosmate\.d$|d' /etc/sysupgrade.conf || exit 1
+fi
+
+/bin/sh /etc/init.d/qosmate post_update_2

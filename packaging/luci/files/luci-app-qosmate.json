@@ -1,0 +1,40 @@
+{
+	"luci-app-qosmate": {
+		"description": "Manage QoSmate",
+		"read": {
+			"cgi-io": [ "exec" ],
+			"ubus": {
+				"file": [ "read" ],
+				"luci.qosmate": [ "getConntrackDSCP" ],
+				"luci.qosmate_stats": [ "getStats", "getHistoricalStats", "getRrdData", "getRuleCounters", "getAutorateStats" ]
+			},
+			"uci": [ "qosmate", "firewall" ],
+			"file": {
+				"/etc/init.d/qosmate health_check": [ "exec" ],
+				"/etc/qosmate.d/custom_rules.nft": [ "read" ],
+				"/etc/qosmate.d/inline_dscptag.nft": [ "read" ],
+				"/tmp/qosmate/cake_type": [ "read" ],
+				"/tmp/qosmate_auto_setup_output.txt": [ "read" ],
+				"/tmp/qosmate_custom_rules_validation.txt": [ "read" ]
+			}
+		},
+		"write": {
+			"cgi-io": [ "exec" ],
+			"ubus": {
+				"file": [ "exec", "remove", "write" ]
+			},
+			"uci": [ "qosmate" ],
+			"file": {
+				"/etc/init.d/qosmate activate": [ "exec" ],
+				"/etc/init.d/qosmate restart": [ "exec" ],
+				"/etc/init.d/qosmate stop": [ "exec" ],
+				"/etc/init.d/qosmate auto_setup_noninteractive": [ "exec" ],
+				"/etc/init.d/qosmate auto_setup_noninteractive *": [ "exec" ],
+				"/etc/init.d/qosmate validate_custom_rules": [ "exec" ],
+				"/usr/sbin/nft delete table inet qosmate_custom": [ "exec" ],
+				"/etc/qosmate.d/custom_rules.nft": [ "write" ],
+				"/etc/qosmate.d/inline_dscptag.nft": [ "write" ]
+			}
+		}
+	}
+}
