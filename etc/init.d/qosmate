@@ -50,7 +50,7 @@ QOSMATE_D=/etc/qosmate.d
 QOSMATE_CFG_FILE=/etc/config/qosmate
 TMP_CFG_DIR=/tmp/qosmate_tmp
 TMP_CFG_FILE=$TMP_CFG_DIR/qosmate
-QOSMATE_DEFAULTS_FILE=${QOSMATE_D}/qosmate-defaults
+QOSMATE_DEFAULTS_FILE=/usr/share/qosmate/qosmate-defaults
 QOSMATE_CUSTOM_RULES_FILE=${QOSMATE_D}/custom_rules.nft
 QOSMATE_INLINE_RULES_FILE=${QOSMATE_D}/inline_dscptag.nft
 QOSMATE_LIB_DIR=/usr/lib/qosmate
@@ -73,15 +73,15 @@ QOSMATE_FILES_REG_PATH_FRONTEND=${QOSMATE_D}/frontend_reg.md5
 
 ### Backend files
 QOSMATE_SERVICE_PATH=/etc/init.d/qosmate
-QOSMATE_MAIN_SCRIPT=/etc/qosmate.sh
+QOSMATE_MAIN_SCRIPT=${QOSMATE_LIB_DIR}/qosmate.sh
 QOSMATE_HOTPLUG_SCRIPT=/etc/hotplug.d/iface/13-qosmateHotplug
 
 # stores the version and update channel
 QOSMATE_VERSION_FILE_BACKEND=$QOSMATE_SERVICE_PATH
 
 QOSMATE_FILE_TYPES_BACKEND="GEN EXTRA" # change the value if adding more types
-QOSMATE_AUTORATE_SCRIPT=/etc/qosmate-autorate.sh
-QOSMATE_AUTORATE_TC_SCRIPT=/etc/qosmate-autorate-tc.sh
+QOSMATE_AUTORATE_SCRIPT=${QOSMATE_LIB_DIR}/qosmate-autorate.sh
+QOSMATE_AUTORATE_TC_SCRIPT=${QOSMATE_LIB_DIR}/qosmate-autorate-tc.sh
 QOSMATE_AUTORATE_SERVICE=/etc/init.d/qosmate-autorate
 
 QOSMATE_GEN_FILES_BACKEND="
@@ -106,6 +106,13 @@ QOSMATE_EXEC_FILES_BACKEND="
     $QOSMATE_AUTORATE_SCRIPT
     $QOSMATE_AUTORATE_SERVICE"
 QOSMATE_EXTRA_FILES_BACKEND="" # might be useful in the future?
+
+# Paths of backend files in versions which kept them under /etc (see post_update_1, post_update_2)
+QOSMATE_LEGACY_FILES_BACKEND="
+    /etc/qosmate.sh
+    /etc/qosmate-autorate.sh
+    /etc/qosmate-autorate-tc.sh
+    ${QOSMATE_D}/qosmate-defaults"
 
 
 ### Frontend files
@@ -306,18 +313,69 @@ print_file_list() {
     :
 }
 
+# Handles backend files in old paths under /etc which fail the md5 check, before the new version is installed.
+# - Saves a copy of manually modified files. The updater only does that for files which it overwrites.
+# - Removes the files from the registry. The updater of v1.6.2 and older tries to overwrite every registered file
+#   which fails the md5 check, also when the new version does not have it under that path, and then aborts.
+unregister_modified_legacy_files() {
+    local file reg_md5 curr_md5 unreg_files='' reg_file="$QOSMATE_FILES_REG_PATH_BACKEND" \
+        tmp_file="/tmp/qosmate_reg_tmp" mod_files_bk_dir="/tmp/qosmate_old_modified_files"
+
+    [ -s "$reg_file" ] || return 0
+
+    for file in $QOSMATE_LEGACY_FILES_BACKEND; do
+        reg_md5="$(awk -v f="$file" '$2 == f {print $1; exit}' "$reg_file")"
+        [ -n "$reg_md5" ] || continue
+        if [ -f "$file" ]; then
+            curr_md5="$(md5sum "$file")" && [ "${curr_md5%% *}" != "$reg_md5" ] || continue
+            log_msg -warn "File '$file' was manually modified - this version installs it to a new path and deletes the old file."
+            if try_mkdir -p "$mod_files_bk_dir" && cp "$file" "${mod_files_bk_dir}/${file##*/}"; then
+                log_msg "Saved a backup copy of manually modified file to ${mod_files_bk_dir}/${file##*/}"
+            else
+                log_msg -warn "Can not create a backup copy of manually modified file '$file'."
+            fi
+        fi
+        unreg_files="$unreg_files $file"
+    done
+
+    [ -n "$unreg_files" ] || return 0
+    awk -v unreg="$unreg_files" '
+        BEGIN { n = split(unreg, paths); for (i = 1; i <= n; i++) skip[paths[i]] }
+        !($2 in skip)
+    ' "$reg_file" > "$tmp_file" && mv "$tmp_file" "$reg_file" ||
+        { rm -f "$tmp_file"; error_out "Failed to unregister modified files."; return 1; }
+    :
+}
+
+# Deletes backend files left in their old paths under /etc and their entries in sysupgrade.conf.
+# The updater of v1.2.0 and later deletes the files as obsolete; this covers older updaters and manual installations.
+remove_legacy_files() {
+    local file sysupgr_file="/etc/sysupgrade.conf"
+
+    for file in $QOSMATE_LEGACY_FILES_BACKEND; do
+        if [ -f "$file" ]; then
+            log_msg "Deleting obsolete file '$file'."
+            rm -f "$file"
+        fi
+        [ -f "$sysupgr_file" ] && grep -qxF "$file" "$sysupgr_file" || continue
+        sed -i "\|^$file$|d" "$sysupgr_file"
+    done
+    :
+}
+
 # When updating, old version of the script should call post_update_[X] functions from the new version
 #   post_update_1 should be called via '/bin/sh <qosmate_init_preinst_path> post_update_1' *before* new version is installed
 #   post_update_2 should be called via '/bin/sh "$QOSMATE_SERVICE_PATH" post_update_2' *after* new version is installed
 # This allows flexibility when adding new features etc.
 post_update_1() {
-    :
+    unregister_modified_legacy_files
     # <do something...>
     return $?
 }
 
 post_update_2() {
     # <do something...>
+    remove_legacy_files
     migrate_config
     return $?
 }
@@ -1156,7 +1214,7 @@ install_qosmate_files() {
 
 preserve_config_files() {
     local path save_req='' \
-        paths="$QOSMATE_MAIN_SCRIPT $QOSMATE_SERVICE_PATH $QOSMATE_HOTPLUG_SCRIPT $QOSMATE_D" \
+        paths="$QOSMATE_MAIN_SCRIPT $QOSMATE_DEFAULTS_FILE $QOSMATE_SERVICE_PATH $QOSMATE_HOTPLUG_SCRIPT $QOSMATE_D" \
         tmp_file="/tmp/qosmate_sysupgr" \
         sysupgr_file="/etc/sysupgrade.conf"
 

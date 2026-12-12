@@ -1,6 +1,6 @@
 #!/bin/sh
 # QoSmate shared traffic control layer.
-# Sourced by /etc/qosmate.sh; expects the config to be loaded and print_msg/log_msg/
+# Sourced by qosmate.sh; expects the config to be loaded and print_msg/log_msg/
 # error_out/debug_log to be defined by the caller.
 #
 # Direction convention inside the TC libs: DIR is UP (egress, $WAN) or DOWN

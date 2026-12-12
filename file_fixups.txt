@@ -1,4 +1,8 @@
 # all files on the left side of '='
 #     will be moved to paths on the right side of '=' during installation
 # (all of this inside the distribution directory, before copying files to permanent storage)
-/etc/config/qosmate=/etc/qosmate.d/qosmate-defaults
+# Keep the newline at the end of this file: the updater of v1.6.2 and older skips a last line without one.
+/etc/config/qosmate=/usr/share/qosmate/qosmate-defaults
+/etc/qosmate.sh=/usr/lib/qosmate/qosmate.sh
+/etc/qosmate-autorate.sh=/usr/lib/qosmate/qosmate-autorate.sh
+/etc/qosmate-autorate-tc.sh=/usr/lib/qosmate/qosmate-autorate-tc.sh
