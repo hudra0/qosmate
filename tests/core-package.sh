@@ -62,13 +62,16 @@ uci() {
     esac
 }
 # Any attempt to access GitHub, legacy file registries or shaping must fail this test.
+# The only nft call an idle package may make removes a table left from before a reboot.
+nft() { test "$*" = 'destroy table inet dscptag' || exit 51; nft_cleanup=1; }
 prepare_legacy_installation() { exit 46; }
 load_and_fix_config() { test "$1" = -nofix || exit 47; }
 start_service
-# A hotplug script can be left from before a reboot. An idle stop removes it.
+# A hotplug script and the dscptag table can be left from before a reboot. An idle stop removes them.
 : > "$QOSMATE_HOTPLUG_SCRIPT"
 stop_service
 test ! -e "$QOSMATE_HOTPLUG_SCRIPT"
+test "$nft_cleanup" = 1
 health_check | grep -q 'service:disabled;config:ok;packages:ok;.*errors=0'
 check_version | grep -q '^qosmate-'
 if update -f -v snapshot; then exit 48; fi

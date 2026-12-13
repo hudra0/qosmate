@@ -2159,8 +2159,10 @@ stop_service() {
 
     # A clean or disabled package owns no live qdiscs on the configured WAN.
     if [ "$UPD_CHANNEL" = package ] && [ ! -s "$QOSMATE_WAN_FILE" ]; then
-        # The hotplug script is on flash and can be left from before a reboot
-        rm -f "$QOSMATE_HOTPLUG_SCRIPT"
+        # The hotplug script and the nft include are on flash and can be left from before a reboot.
+        # fw4 loads the include again at every boot, also after the package was removed.
+        rm -f "$QOSMATE_HOTPLUG_SCRIPT" /usr/share/nftables.d/ruleset-post/dscptag.nft
+        nft destroy table inet dscptag
         return 0
     fi
     OLD_WAN=$(cat "$QOSMATE_WAN_FILE" 2>/dev/null)
