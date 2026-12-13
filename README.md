@@ -769,6 +769,22 @@ ip6 saddr 2001:db8::1 meter guest_ul6 { ip6 saddr limit rate over 1250 kbytes/se
 - **Burst factor range**: Valid values are 0.0 to 10.0. Use lower values (0-2.0) for most scenarios.
 - **Integration**: Rate limits work independently of DSCP marking and do not interfere with QoS prioritization.
 
+### Experimental selective flow offloading (requires compatible firewall4)
+
+This opt-in mode excludes limited IP addresses from fw4 flowtable admission while leaving the firewall's software/hardware offloading settings unchanged. It requires a dedicated `flow_offload` regular chain with a `chain-prepend` include hook in firewall4 (not present in stock firewall4 at the time of this proposal). Do not enable this on unmodified fw4. Existing rate limits and normal offloading settings are unchanged by default.
+
+```sh
+uci set qosmate.global.selective_flow_offload='1'
+uci commit qosmate
+/etc/init.d/qosmate restart
+```
+
+The generated include is `/usr/share/nftables.d/chain-pre/flow_offload/90-qosmate.nft`. It is rebuilt on QoSmate start/restart and removed on stop. Firewall4 reload recreates its flowtable, so existing accelerated flows must be re-evaluated. An enabled rule with a nonzero upload or download rate excludes the target in both directions. Plain IPv4/IPv6 addresses, CIDRs and ranges use individual return rules; negated targets, IP sets and malformed targets conservatively bypass all flow offloading rather than silently bypassing rate limits. `auto_includes` must remain enabled.
+
+This is not general compatibility with CAKE/HFSC/HTB shaping, DSCP classification, accounting, or every hardware driver. IP-based limits do not automatically track changing IPv6 privacy addresses. Restarting QoSmate can briefly interrupt enforcement as in the existing service lifecycle. The proposal requires integration testing on an actual router before deployment. If the required fw4 hook is unavailable, starting with this option enabled reports an error; turn it off or disable global flow offloading instead.
+
+To disable the experiment, set `qosmate.global.selective_flow_offload='0'`, commit, and restart QoSmate. The feature never rewrites the installed firewall4 template or changes the global offloading settings.
+
 ### Monitoring
 
 Rate limit effectiveness can be monitored by checking the nftables counters:
