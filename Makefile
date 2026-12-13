@@ -37,7 +37,6 @@ endef
 
 define Package/qosmate/install
 	$(INSTALL_DIR) $(1)/etc/init.d
-	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface
 	$(INSTALL_DIR) $(1)/etc/config
 	$(INSTALL_DIR) $(1)/etc/uci-defaults
 	$(INSTALL_DIR) $(1)/usr/lib/qosmate
@@ -47,7 +46,6 @@ define Package/qosmate/install
 	$(INSTALL_DATA) ./etc/qosmate-autorate-tc.sh ./usr/lib/qosmate/qosmate-lib-*.sh $(1)/usr/lib/qosmate/
 	$(INSTALL_BIN) ./etc/init.d/qosmate ./etc/init.d/qosmate-autorate $(1)/etc/init.d/
 	sed -i 's/^VERSION=.*/VERSION="$(PKG_VERSION)-r$(PKG_RELEASE)"/; s/^UPD_CHANNEL=.*/UPD_CHANNEL="package"/' $(1)/etc/init.d/qosmate
-	$(INSTALL_DATA) ./etc/hotplug.d/iface/13-qosmateHotplug $(1)/etc/hotplug.d/iface/
 	$(INSTALL_DATA) ./etc/uci-defaults/90-qosmate-package $(1)/etc/uci-defaults/
 	$(INSTALL_CONF) ./etc/config/qosmate $(1)/etc/config/
 	sed -i "/^config global /,/^config settings /s/option enabled '1'/option enabled '0'/" $(1)/etc/config/qosmate

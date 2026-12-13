@@ -20,19 +20,17 @@ MAKE
 
 root=$work/root
 # The package ships the files the updater installs, at the same paths and with the same modes.
-# It adds the UCI config, the migration script and the hotplug script.
+# It adds the UCI config and the migration script.
 busybox ash "$root/etc/init.d/qosmate" print_file_list BACKEND ALL | sort > "$work/updater"
 busybox ash "$root/etc/init.d/qosmate" print_file_list BACKEND EXEC > "$work/exec"
 (cd "$root" && find . -type f | sed 's|^\.||') | grep -Fxv -e /etc/config/qosmate \
-    -e /etc/uci-defaults/90-qosmate-package -e /etc/hotplug.d/iface/13-qosmateHotplug | sort > "$work/staged"
+    -e /etc/uci-defaults/90-qosmate-package | sort > "$work/staged"
 diff "$work/updater" "$work/staged"
 while read -r file; do
     test -s "$root$file"
     if grep -Fxq "$file" "$work/exec"; then test -x "$root$file"; else test ! -x "$root$file"; fi
 done < "$work/updater"
-for file in etc/hotplug.d/iface/13-qosmateHotplug etc/uci-defaults/90-qosmate-package; do
-    test -s "$root/$file"
-done
+test -s "$root/etc/uci-defaults/90-qosmate-package"
 cmp "$root/etc/config/qosmate" "$root/usr/share/qosmate/qosmate-defaults"
 sed -n '/^config global /,/^$/p' "$root/etc/config/qosmate" | grep -q "option enabled '0'"
 
@@ -43,6 +41,7 @@ set --
 test "$UPD_CHANNEL" = package
 test "$VERSION" != dev
 QOSMATE_WAN_FILE=$root/wan
+QOSMATE_HOTPLUG_SCRIPT=$root/hotplug
 
 logger() { :; }
 apk() {
@@ -66,7 +65,10 @@ uci() {
 prepare_legacy_installation() { exit 46; }
 load_and_fix_config() { test "$1" = -nofix || exit 47; }
 start_service
+# A hotplug script can be left from before a reboot. An idle stop removes it.
+: > "$QOSMATE_HOTPLUG_SCRIPT"
 stop_service
+test ! -e "$QOSMATE_HOTPLUG_SCRIPT"
 health_check | grep -q 'service:disabled;config:ok;packages:ok;.*errors=0'
 check_version | grep -q '^qosmate-'
 if update -f -v snapshot; then exit 48; fi

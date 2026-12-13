@@ -2084,6 +2084,7 @@ start_service() {
         fi
         # After the stop above, which removes the directory
         try_mkdir -p "$QOSMATE_RUN_DIR"
+        create_hotplug_script
     else
         # Created first: it tells the hotplug script that a start was attempted since boot
         try_mkdir -p "$QOSMATE_RUN_DIR"
@@ -2158,6 +2159,8 @@ stop_service() {
 
     # A clean or disabled package owns no live qdiscs on the configured WAN.
     if [ "$UPD_CHANNEL" = package ] && [ ! -s "$QOSMATE_WAN_FILE" ]; then
+        # The hotplug script is on flash and can be left from before a reboot
+        rm -f "$QOSMATE_HOTPLUG_SCRIPT"
         return 0
     fi
     OLD_WAN=$(cat "$QOSMATE_WAN_FILE" 2>/dev/null)
@@ -2176,7 +2179,7 @@ stop_service() {
     nft destroy table inet qosmate_custom
 
     ## Delete files
-    [ "$UPD_CHANNEL" = package ] || rm -f "$QOSMATE_HOTPLUG_SCRIPT"
+    rm -f "$QOSMATE_HOTPLUG_SCRIPT"
     rm -f /usr/share/nftables.d/ruleset-post/dscptag.nft
 
     ## Delete the old qdiscs and IFB associated with the old WAN interface
