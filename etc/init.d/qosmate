@@ -2053,7 +2053,10 @@ prepare_legacy_installation() {
 
 activate() {
     local previous rv
-    previous=$(uci -q get qosmate.global.enabled) || return 1
+    previous=$(uci -q get qosmate.global.enabled) || {
+        error_out "Option 'enabled' is missing in section 'global' of $QOSMATE_CFG_FILE."
+        return 1
+    }
     if [ "$previous" = 1 ]; then
         start_service
         return $?
@@ -2069,6 +2072,7 @@ activate() {
     uci set "qosmate.global.enabled=$previous" && uci commit qosmate ||
         error_out "Failed to restore qosmate.global.enabled after activation failed."
     [ ! -s "$QOSMATE_WAN_FILE" ] || DISABLE_ON_STOP=0 stop_service
+    error_out "Activation failed, qosmate stays disabled."
     return "$rv"
 }
 
