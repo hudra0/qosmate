@@ -147,13 +147,13 @@ _autorate_update_hybrid() {
     local bulk_m2=$((new_rate * 10 / 100))
     [ "$bulk_m2" -le 0 ] && bulk_m2=1
 
-    # Atomic update via tc batch
+    # Atomic update via tc batch. Only the HFSC classes change: in hybrid mode HFSC does
+    # the shaping and the CAKE qdisc on 1:13 keeps "bandwidth unlimited".
     printf '%s\n' \
         "class change dev $dev parent 1: classid 1:1 hfsc ls m2 ${new_rate}kbit ul m2 ${new_rate}kbit" \
         "class change dev $dev parent 1:1 classid 1:11 hfsc rt m1 ${gameburst}kbit d ${DUR}ms m2 ${gamerate}kbit" \
         "class change dev $dev parent 1:1 classid 1:13 hfsc ls m1 ${cake_rate}kbit d ${DUR}ms m2 ${cake_rate}kbit" \
         "class change dev $dev parent 1:1 classid 1:15 hfsc ls m1 ${bulk_m1}kbit d ${DUR}ms m2 ${bulk_m2}kbit" \
-        "qdisc change dev $dev parent 1:13 handle 13: cake bandwidth ${cake_rate}kbit" \
     | tc -batch - 2>/dev/null || {
         logger -t qosmate-autorate "ERROR: tc batch failed for $dev (hybrid)"
         return 1
