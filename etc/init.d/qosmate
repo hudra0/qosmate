@@ -1040,7 +1040,7 @@ update() {
 
     if [ -n "$backend_upd_req" ] && "$QOSMATE_SERVICE_PATH" enabled; then
         log_msg "" "Restarting QoSmate."
-        ${QOSMATE_SERVICE_PATH} restart
+        ${QOSMATE_SERVICE_PATH} restart && SERVICE_RESTARTED=1 # global var
     fi
     :
 }
@@ -1948,6 +1948,8 @@ manage_custom_rules_file() {
 }
 
 start_service() {
+    SERVICE_RESTARTED= # global var, set by update()
+
     # handle first run after installation or update from older versions
     if [ "$VERSION" = dev ]; then
         log_msg "" "Completing the upgrade of the update mechanism..."
@@ -1986,6 +1988,9 @@ start_service() {
             4) ;; # non-matching md5sums
         esac
     done
+
+    # update() has restarted the service with the new files, nothing is left to start
+    [ -n "$SERVICE_RESTARTED" ] && return 0
 
     install_packages
 
