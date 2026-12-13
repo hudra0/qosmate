@@ -2063,7 +2063,8 @@ activate() {
         return 1
     }
     if [ "$previous" = 1 ]; then
-        start_service
+        # qosmate may be running: a start on top of that would set it up a second time
+        restart
         return $?
     fi
     uci set qosmate.global.enabled=1 || return 1
