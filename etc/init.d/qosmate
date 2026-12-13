@@ -22,9 +22,13 @@ REQUIRED_PACKAGES="kmod-sched ip-full kmod-veth tc-full kmod-netem kmod-sched-ct
 
 if [ "$UPD_CHANNEL" = package ]; then
     EXTRA_COMMANDS="activate check_version auto_setup auto_setup_noninteractive auto_setup_detached validate_custom_rules health_check"
-    EXTRA_HELP="        activate                  Enable traffic shaping using the configured WAN and rates
+    EXTRA_HELP="
+        activate                   Enable qosmate and start it (start and restart act only once it is enabled)
         check_version              Show installed package versions
         auto_setup                 Automatically configure qosmate
+        auto_setup_noninteractive  Automatically configure qosmate with no interaction
+        auto_setup_detached        Start the non-interactive auto-setup in the background
+        validate_custom_rules      Validate custom rules
         health_check               Check if QoSmate is properly configured and running"
 fi
 
