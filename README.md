@@ -44,9 +44,9 @@ Before installing QoSmate, ensure that:
 1. Any existing QoS services or scripts (e.g., SQM, Qosify, DSCPCLASSIFY, SimpleHFSCgamerscript...) are disabled and stopped to avoid conflicts.
 2. Your router is rebooted to clear out old settings for a clean start.
 
-### OpenWrt 25.12 — install with APK
+### Install with APK (OpenWrt 25.12)
 
-The QoSmate feed supplies the service and its optional LuCI interface. Your router's existing OpenWrt feeds supply the matching kernel modules. Once the first APK release is published, run these commands as root to trust the project's signing key and register the feed:
+On OpenWrt 25.12, QoSmate can be installed from a signed APK feed. The feed supplies the service and its LuCI interface, and your router's OpenWrt feeds supply the kernel modules. Run these commands as root to trust the feed's signing key, add the feed and install both packages:
 
 ```sh
 feed=https://hudra0.github.io/qosmate
@@ -64,34 +64,15 @@ repos=/etc/apk/repositories.d/customfeeds.list
 )
 ```
 
-The LuCI package installs the service as a dependency. If your firmware has no LuCI web interface yet, use `apk -U add luci luci-app-qosmate` on the last line. For CLI-only operation, use `apk -U add qosmate`. A fresh installation leaves traffic shaping off.
+The LuCI package installs the service as a dependency. If your firmware has no LuCI web interface yet, use `apk -U add luci luci-app-qosmate` on the last line. For CLI-only operation, use `apk -U add qosmate`.
 
-Open **Network → QoSmate**, set your WAN device and rates, save, then start the service. From the CLI, set `qosmate.settings.WAN`, `qosmate.settings.DOWNRATE` and `qosmate.settings.UPRATE` with UCI (rates in kbit/s), run `uci commit qosmate`, then `/etc/init.d/qosmate activate`. Check the active queues with `/etc/init.d/qosmate status`.
+A fresh installation leaves traffic shaping off. Open **Network → QoSmate**, set your WAN device and rates, save, then start the service. From the CLI, set `qosmate.settings.WAN`, `qosmate.settings.DOWNRATE` and `qosmate.settings.UPRATE` with UCI (rates in kbit/s), run `uci commit qosmate`, then `/etc/init.d/qosmate activate`. Check the active queues with `/etc/init.d/qosmate status`.
 
-**Moving from the script on OpenWrt 25.12?** Back up the router configuration, then install `luci-app-qosmate` using the commands above. This brings both previously downloaded components under APK management. Your WAN settings, activation state and custom nftables rules carry over.
+**Moving from a script installation?** Back up the router configuration, then install `luci-app-qosmate` with the commands above. apk manages both components from then on. Your settings, the enabled state and your custom nftables rules carry over.
 
-<details>
-<summary>Maintainers — publish the signed feed</summary>
+Steps a) and b) below install QoSmate with its own installer instead. That works on every supported OpenWrt release.
 
-Set **Settings → Pages → Source** to **GitHub Actions**. Generate a signing key once on a trusted machine and store the PEM as the `APK_PRIVATE_KEY` secret in the `github-pages` environment. Keep a secure backup so existing routers can verify future updates.
-
-```sh
-key_dir="$HOME/.config/qosmate"
-mkdir -p -m 700 "$key_dir"
-(umask 077; set -C; openssl ecparam -name prime256v1 -genkey -noout > "$key_dir/signing.pem") &&
-    gh secret set APK_PRIVATE_KEY --env github-pages < "$key_dir/signing.pem"
-```
-
-Update the backend version in the root Makefile and publish a stable GitHub Release tagged `v<PKG_VERSION>`. To update LuCI, pin its release commit, version and archive SHA-256 in `packaging/luci/Makefile`. Increment its package release when changing the packaged UI for the same upstream version. The workflow builds both APKs, verifies the feed, then publishes the public key and index to Pages. Pull requests and manual workflow runs exercise the build without publishing.
-
-</details>
-
-### OpenWrt 23.05 and 24.10 — install with the scripts
-
-<details>
-<summary>Backend and LuCI installation commands for routers using opkg</summary>
-
-#### Backend
+### a) Backend Installation
 
 Install the QoSmate backend (which contains a main script/init script/hotplug and a config-file) with the following command:
 
@@ -102,7 +83,7 @@ uclient-fetch -O /etc/init.d/qosmate https://raw.githubusercontent.com/hudra0/qo
 /etc/init.d/qosmate enable
 ```
 
-#### LuCI interface
+### b) Frontend Installation
 
 Install [luci-app-qosmate](https://github.com/hudra0/luci-app-qosmate) with this command:
 
@@ -131,9 +112,7 @@ chmod +x /usr/libexec/rpcd/luci.qosmate_stats && \
 
 ```
 
-</details>
-
-### Get started after script installation
+### c) Usage
 
 1. After installation, start the QoSmate service:
 ```
@@ -157,7 +136,7 @@ For users preferring automatic configuration, QoSmate offers an Auto-setup funct
 
 **Note**: Router-based speed tests may underestimate your actual connection speed. For more precise settings, run a speed test from a LAN device and manually input the results. The auto-setup provides a useful starting point, but manual fine-tuning may be necessary for optimal performance.
 
-### Fine-Tuning Process (Optional)
+### d) Fine-Tuning Process (Optional)
 
 #### 1. Determining Your Baseline Bandwidth
 Before starting with QoSmate configuration:
@@ -1130,18 +1109,16 @@ Available commands:
         status          Service status
         trace           Start with syscall trace
         info            Dump procd service info
-        activate        Activate shaping after configuring an APK installation
-        check_version   Show package versions or check for script updates
-        update          Update a script installation
+        check_version   Check for updates
+        update          Update qosmate
         auto_setup      Automatically configure qosmate
         expand_config   Expand the configuration with all possible options
         auto_setup_noninteractive   Automatically configure qosmate with no interaction
 ```
 ### Update QoSmate
+QoSmate includes a flexible update system to keep your installation current with the latest features and improvements.
 
-**APK installations.** Update both installed QoSmate components with `apk -U upgrade qosmate luci-app-qosmate`. For a CLI-only installation use `apk -U upgrade qosmate`. OpenWrt's package manager also lists available updates in LuCI.
-
-**Script installations.** The following commands apply to the historical installer.
+An APK installation gets its updates from the package manager: `apk -U upgrade qosmate luci-app-qosmate`, or `apk -U upgrade qosmate` for a CLI-only installation. OpenWrt also lists available updates in LuCI under System → Software. The commands below update a script installation.
 
 #### Basic Update
 
@@ -1593,6 +1570,25 @@ Contributions to QoSmate are welcome! Please submit issues and pull requests on 
 Some files are installed to a different path than they have in this repository. `file_fixups.txt` lists them and the updater applies the list during installation. For example, `etc/qosmate.sh` is installed as `/usr/lib/qosmate/qosmate.sh`, and `etc/config/qosmate` holds the default config and is installed as `/usr/share/qosmate/qosmate-defaults`. All other files are installed to the path they have in the repository.
 
 `etc/qosmate.sh` and `etc/config/qosmate` have to stay where they are. The updater of v1.1.0 and older and the install commands of earlier versions of this README download them from these paths.
+
+### Publishing the APK feed
+
+`.github/workflows/apk.yml` builds two packages for every pull request, manual run and release: `qosmate` from this repository and `luci-app-qosmate` from the [frontend repository](https://github.com/hudra0/luci-app-qosmate). A published release that is not a prerelease also signs the package index and publishes it with the public key on GitHub Pages. The feed holds the latest release only.
+
+One-time setup:
+
+1. Set **Settings → Pages → Source** to **GitHub Actions**.
+2. In **Settings → Environments → github-pages**, add the deployment tag rule `v*`. The environment only accepts the default branch otherwise, and the deployment of a release runs from its tag.
+3. Generate the signing key on a trusted machine and store it as the secret `APK_PRIVATE_KEY` of that environment. Keep a secure backup, because routers verify every later update against this key.
+
+```sh
+key_dir="$HOME/.config/qosmate"
+mkdir -p -m 700 "$key_dir"
+(umask 077; set -C; openssl ecparam -name prime256v1 -genkey -noout > "$key_dir/signing.pem") &&
+    gh secret set APK_PRIVATE_KEY --env github-pages < "$key_dir/signing.pem"
+```
+
+For a release, publish `vX.Y.Z` in luci-app-qosmate first and then the same tag here. The workflow builds the LuCI package from that tag and gives both packages the version of the tag.
 
 ## Acknowledgements
 
