@@ -67,6 +67,7 @@ uclient-fetch -O /www/luci-static/resources/view/qosmate/hfsc.js https://raw.git
 uclient-fetch -O /www/luci-static/resources/view/qosmate/cake.js https://raw.githubusercontent.com/hudra0/luci-app-qosmate/$LATEST_TAG/htdocs/luci-static/resources/view/cake.js && \
 uclient-fetch -O /www/luci-static/resources/view/qosmate/advanced.js https://raw.githubusercontent.com/hudra0/luci-app-qosmate/$LATEST_TAG/htdocs/luci-static/resources/view/advanced.js && \
 uclient-fetch -O /www/luci-static/resources/view/qosmate/rules.js https://raw.githubusercontent.com/hudra0/luci-app-qosmate/$LATEST_TAG/htdocs/luci-static/resources/view/rules.js && \
+uclient-fetch -O /www/luci-static/resources/view/qosmate/ratelimits.js https://raw.githubusercontent.com/hudra0/luci-app-qosmate/$LATEST_TAG/htdocs/luci-static/resources/view/ratelimits.js && \
 uclient-fetch -O /www/luci-static/resources/view/qosmate/connections.js https://raw.githubusercontent.com/hudra0/luci-app-qosmate/$LATEST_TAG/htdocs/luci-static/resources/view/connections.js && \
 uclient-fetch -O /www/luci-static/resources/view/qosmate/custom_rules.js https://raw.githubusercontent.com/hudra0/luci-app-qosmate/$LATEST_TAG/htdocs/luci-static/resources/view/custom_rules.js && \
 uclient-fetch -O /www/luci-static/resources/view/qosmate/ipsets.js https://raw.githubusercontent.com/hudra0/luci-app-qosmate/$LATEST_TAG/htdocs/luci-static/resources/view/ipsets.js && \
@@ -1269,17 +1270,20 @@ To remove QoSmate from your OpenWrt router:
 ```
 /etc/init.d/qosmate stop
 ```
-2. Remove the QoSmate files:
+2. Remove the QoSmate files, including your configuration and custom rules:
 ```
-rm -r /etc/init.d/qosmate /usr/lib/qosmate /usr/share/qosmate /etc/config/qosmate
+rm -r /etc/init.d/qosmate /etc/init.d/qosmate-autorate /usr/lib/qosmate /usr/share/qosmate /etc/qosmate.d /etc/config/qosmate
+rm /usr/lib/tc/experimental.dist /usr/lib/tc/normal.dist /usr/lib/tc/normmix20-64.dist /usr/lib/tc/pareto.dist /usr/lib/tc/paretonormal.dist
+sed -i '/qosmate/d' /etc/sysupgrade.conf
 ```
 3. Remove the LuCI frontend files:
 ```
 rm -r /www/luci-static/resources/view/qosmate
 rm /usr/share/luci/menu.d/luci-app-qosmate.json
 rm /usr/share/rpcd/acl.d/luci-app-qosmate.json
+rm /usr/libexec/rpcd/luci.qosmate /usr/libexec/rpcd/luci.qosmate_stats
 ```
-4. vRestart the rpcd and uhttpd services:
+4. Restart the rpcd and uhttpd services:
 ```
 /etc/init.d/rpcd restart
 /etc/init.d/uhttpd restart
