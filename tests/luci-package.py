@@ -23,13 +23,10 @@ for name in ("luci.qosmate", "luci.qosmate_stats"):
     for method in acl["read"]["ubus"][name]:
         assert method in helper.read_text(), method
 
+# The package recipe marks the frontend as packaged, which keeps the script updater away from it.
 settings = (views / "qosmate/settings.js").read_text()
-advanced = (views / "qosmate/advanced.js").read_text()
 assert re.search(r"^const UI_VERSION = '[0-9][^']*-r[0-9]+';", settings, re.M)
 assert "const UI_UPD_CHANNEL = 'package';" in settings
-for view in (settings, advanced):
-    assert "check_version" not in view and "updateArgs" not in view
+# The views start a packaged backend with activate, which the ACL has to allow.
 assert "['activate']" in settings
-assert "/etc/init.d/qosmate activate" in acl["write"]["file"]
-assert "/etc/init.d/qosmate" not in acl["read"]["file"]
-assert "/etc/init.d/qosmate" not in acl["write"]["file"]
+assert "exec" in acl["read"]["file"]["/etc/init.d/qosmate"]

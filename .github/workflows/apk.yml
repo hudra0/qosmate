@@ -26,23 +26,31 @@ jobs:
           if ! command -v busybox >/dev/null; then sudo apt-get install -y busybox; fi
           sh tests/core-package.sh
 
+      # A release pairs both repos at the same tag. Other builds take the frontend's main branch.
+      - name: Check out the LuCI app
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/luci-app-qosmate
+          ref: ${{ github.event.release.tag_name || 'main' }}
+          path: luci-app-qosmate
+          persist-credentials: false
+
       - name: Stage both OpenWrt package recipes
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
+          mkdir -p "$RUNNER_TEMP/feed/qosmate" "$RUNNER_TEMP/feed/luci-app-qosmate" "$RUNNER_TEMP/artifacts"
+          cp -a Makefile etc usr "$RUNNER_TEMP/feed/qosmate/"
+          cp -a luci-app-qosmate/Makefile luci-app-qosmate/LICENSE luci-app-qosmate/htdocs luci-app-qosmate/root \
+            "$RUNNER_TEMP/feed/luci-app-qosmate/"
           if [[ -n "$RELEASE_TAG" ]]; then
-            version=$(sed -n 's/^PKG_VERSION:=//p' Makefile)
-            [[ "$RELEASE_TAG" == "v$version" ]] || {
-              echo "Release tag $RELEASE_TAG must match the core recipe version v$version" >&2
+            # Both packages get the version of the release tag, so no file needs a bump before tagging.
+            [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+              echo "Release tag $RELEASE_TAG is not of the form vX.Y.Z" >&2
               exit 1
             }
+            sed -i "s/^PKG_VERSION:=.*/PKG_VERSION:=${RELEASE_TAG#v}/" "$RUNNER_TEMP"/feed/*/Makefile
           fi
-          mkdir -p "$RUNNER_TEMP/feed/qosmate" "$RUNNER_TEMP/artifacts"
-          cp -a Makefile etc usr "$RUNNER_TEMP/feed/qosmate/"
-          cp -a packaging/luci "$RUNNER_TEMP/feed/luci-app-qosmate"
-          # The SDK compares refreshed patches and init scripts against the Git index.
-          git -C "$RUNNER_TEMP/feed" init --quiet
-          git -C "$RUNNER_TEMP/feed" add qosmate luci-app-qosmate
 
       - name: Check out the OpenWrt SDK build entry point
         uses: actions/checkout@v4
