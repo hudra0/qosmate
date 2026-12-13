@@ -1947,6 +1947,105 @@ manage_custom_rules_file() {
     esac
 }
 
+# Experimental selective admission into the fw4 flowtable. Requires the
+# dedicated fw4 flow_offload chain with a chain-prepend include hook.
+QOSMATE_OFFLOAD_INCLUDE=/usr/share/nftables.d/chain-pre/flow_offload/90-qosmate.nft
+
+selective_offload_supported() {
+    local auto_includes
+    auto_includes="$(uci -q get firewall.@defaults[0].auto_includes)"
+    case "$auto_includes" in 0|false|off|no|disabled) return 1 ;; esac
+    grep -Fq "fw4.includes('chain-prepend', 'flow_offload')" \
+        /usr/share/firewall4/templates/ruleset.uc
+}
+
+# Return from the dedicated offload chain (not the firewall's forward chain).
+# This skips acceleration without accepting, dropping, or otherwise changing
+# the firewall verdict. Either direction must be excluded for a limited flow.
+# Dynamic/negated targets cannot safely be mirrored between nftables tables;
+# conservatively skip all offloading for those configurations.
+generate_selective_offload_rules() (
+    set -f
+    local rules='' complex=0
+
+    collect_offload_targets() {
+        local section="$1" enabled name down up targets target family
+        config_get_bool enabled "$section" enabled 1
+        [ "$enabled" = 1 ] || return 0
+        config_get name "$section" name
+        config_get targets "$section" target
+        [ -n "$name" ] && [ -n "$targets" ] || return 0
+        config_get down "$section" download_limit 0
+        config_get up "$section" upload_limit 0
+        case "$down" in ''|*[!0-9]*) complex=1; return 0 ;; esac
+        case "$up" in ''|*[!0-9]*) complex=1; return 0 ;; esac
+        if [ "$down" -eq 0 ] 2>/dev/null && [ "$up" -eq 0 ] 2>/dev/null; then
+            return 0
+        fi
+        for target in $targets; do
+            case "$target" in
+                *[!0-9a-fA-F:./-]*|'') complex=1; continue ;;
+            esac
+            if printf '%s\n' "$target" | grep -Eq '^([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}$'; then
+                complex=1
+                continue
+            fi
+            case "$target" in
+                *:*) family=ip6 ;;
+                *.*) family=ip ;;
+                *) complex=1; continue ;;
+            esac
+            rules="${rules}${family} saddr ${target} counter return comment \"qosmate-selective-offload\"
+${family} daddr ${target} counter return comment \"qosmate-selective-offload\"
+"
+        done
+        return 0
+    }
+
+    config_foreach collect_offload_targets ratelimit
+    if [ "$complex" = 1 ]; then
+        log_msg -warn "Selective offloading: complex targets present; all flow offloading bypassed." >&2
+        printf '%s\n' 'counter return comment "qosmate-selective-offload-fallback"'
+    elif [ -n "$rules" ]; then
+        printf '%s' "$rules"
+    fi
+)
+
+prepare_selective_offload() {
+    local rules tmp enabled
+    config_load qosmate || return 1
+    config_get_bool enabled global selective_flow_offload 0
+    if [ "$enabled" != 1 ]; then
+        rm -f "$QOSMATE_OFFLOAD_INCLUDE"
+        return $?
+    fi
+
+    if ! selective_offload_supported; then
+        error_out "Selective flow offloading needs the fw4 flow_offload include hook and auto_includes. Disable the option or install compatible fw4."
+        return 1
+    fi
+
+    rules="$(generate_selective_offload_rules)" || return 1
+    if [ -z "$rules" ]; then
+        rm -f "$QOSMATE_OFFLOAD_INCLUDE"
+        return $?
+    fi
+
+    # Validate in a throwaway nft transaction without changing the live rules.
+    # The conservative fallback is valid even if an address was malformed.
+    if ! printf 'table inet qosmate_offload_check_%s {\n chain check {\n%s\n }\n}\n' "$$" "$rules" | nft -c -f -; then
+        log_msg -warn "Selective offloading: target validation failed; all flow offloading bypassed."
+        rules='counter return comment "qosmate-selective-offload-fallback"'
+    fi
+
+    mkdir -p "${QOSMATE_OFFLOAD_INCLUDE%/*}" || return 1
+    tmp="$(mktemp "${QOSMATE_OFFLOAD_INCLUDE}.XXXXXX")" || return 1
+    if ! printf '%s\n' "$rules" > "$tmp" || ! mv -f "$tmp" "$QOSMATE_OFFLOAD_INCLUDE"; then
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
 start_service() {
     # handle first run after installation or update from older versions
     if [ "$VERSION" = dev ]; then
@@ -1992,6 +2091,7 @@ start_service() {
     create_hotplug_script
 
     load_and_fix_config || return 1
+    prepare_selective_offload || { error_out "Failed to prepare selective flow offloading."; return 1; }
 
     # Enable the global option
     uci set qosmate.global.enabled='1'
@@ -2012,7 +2112,7 @@ start_service() {
 
     /bin/sh "$QOSMATE_MAIN_SCRIPT" || { error_out "Failed to start qosmate."; return 1; }
 
-    /etc/init.d/firewall reload &&
+    /etc/init.d/firewall reload || { error_out "Failed to reload firewall."; return 1; }
     enabled || /etc/init.d/qosmate enable || return 1
 
     # Start autorate service if enabled (separate procd-managed service)
@@ -2054,6 +2154,7 @@ stop_service() {
     ## Delete files
     rm -f "$QOSMATE_HOTPLUG_SCRIPT"
     rm -f /usr/share/nftables.d/ruleset-post/dscptag.nft
+    rm -f "$QOSMATE_OFFLOAD_INCLUDE"
 
     ## Delete the old qdiscs and IFB associated with the old WAN interface
     tc qdisc del dev "$OLD_WAN" root > /dev/null 2>&1
