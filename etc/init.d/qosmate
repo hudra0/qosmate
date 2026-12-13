@@ -2089,9 +2089,11 @@ start_service() {
         # OpenWrt starts every init script from the package post-install hook.
         if [ "${pkgname:-}" = qosmate ]; then
             [ -s "$QOSMATE_WAN_FILE" ] || return 0
-            DISABLE_ON_STOP=0 stop_service || return 1
+            # qosmate is running: restart it with the new files. Only errors are shown, the rest
+            # would fill several screens in the middle of apk's output.
+            pkgname='' restart >/dev/null
+            return $?
         fi
-        # After the stop above, which removes the directory
         try_mkdir -p "$QOSMATE_RUN_DIR"
         create_hotplug_script
     else
