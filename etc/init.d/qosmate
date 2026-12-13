@@ -58,11 +58,20 @@ QOSMATE_D=/etc/qosmate.d
 QOSMATE_CFG_FILE=/etc/config/qosmate
 TMP_CFG_DIR=/tmp/qosmate_tmp
 TMP_CFG_FILE=$TMP_CFG_DIR/qosmate
-QOSMATE_DEFAULTS_FILE=${QOSMATE_D}/qosmate-defaults
+QOSMATE_DEFAULTS_FILE=/usr/share/qosmate/qosmate-defaults
 QOSMATE_CUSTOM_RULES_FILE=${QOSMATE_D}/custom_rules.nft
 QOSMATE_INLINE_RULES_FILE=${QOSMATE_D}/inline_dscptag.nft
+QOSMATE_LIB_DIR=/usr/lib/qosmate
+QOSMATE_LIB_TC=${QOSMATE_LIB_DIR}/qosmate-lib-tc.sh
+QOSMATE_LIB_HFSC_HYBRID=${QOSMATE_LIB_DIR}/qosmate-lib-hfsc-hybrid.sh
+QOSMATE_LIB_CAKE=${QOSMATE_LIB_DIR}/qosmate-lib-cake.sh
+QOSMATE_LIB_HTB=${QOSMATE_LIB_DIR}/qosmate-lib-htb.sh
+
+export QOSMATE_LIB_TC QOSMATE_LIB_HFSC_HYBRID QOSMATE_LIB_CAKE QOSMATE_LIB_HTB
 QOSMATE_RUN_DIR=/tmp/qosmate
 QOSMATE_WAN_FILE=/tmp/qosmate_wan
+# ifindex of the WAN device at the last successful setup (the hotplug script repeats this path)
+QOSMATE_WAN_IFINDEX_FILE=${QOSMATE_RUN_DIR}/wan_ifindex
 QOSMATE_AUTO_SETUP_OUTPUT=/tmp/qosmate_auto_setup_output.txt
 
 # Local path of JS files
@@ -75,15 +84,15 @@ QOSMATE_FILES_REG_PATH_FRONTEND=${QOSMATE_D}/frontend_reg.md5
 
 ### Backend files
 QOSMATE_SERVICE_PATH=/etc/init.d/qosmate
-QOSMATE_MAIN_SCRIPT=/etc/qosmate.sh
+QOSMATE_MAIN_SCRIPT=${QOSMATE_LIB_DIR}/qosmate.sh
 QOSMATE_HOTPLUG_SCRIPT=/etc/hotplug.d/iface/13-qosmateHotplug
 
 # stores the version and update channel
 QOSMATE_VERSION_FILE_BACKEND=$QOSMATE_SERVICE_PATH
 
 QOSMATE_FILE_TYPES_BACKEND="GEN EXTRA" # change the value if adding more types
-QOSMATE_AUTORATE_SCRIPT=/etc/qosmate-autorate.sh
-QOSMATE_AUTORATE_TC_SCRIPT=/etc/qosmate-autorate-tc.sh
+QOSMATE_AUTORATE_SCRIPT=${QOSMATE_LIB_DIR}/qosmate-autorate.sh
+QOSMATE_AUTORATE_TC_SCRIPT=${QOSMATE_LIB_DIR}/qosmate-autorate-tc.sh
 QOSMATE_AUTORATE_SERVICE=/etc/init.d/qosmate-autorate
 
 QOSMATE_GEN_FILES_BACKEND="
@@ -93,6 +102,10 @@ QOSMATE_GEN_FILES_BACKEND="
     $QOSMATE_AUTORATE_SCRIPT
     $QOSMATE_AUTORATE_TC_SCRIPT
     $QOSMATE_AUTORATE_SERVICE
+    $QOSMATE_LIB_TC
+    $QOSMATE_LIB_HFSC_HYBRID
+    $QOSMATE_LIB_CAKE
+    $QOSMATE_LIB_HTB
     /usr/lib/tc/experimental.dist
     /usr/lib/tc/normal.dist
     /usr/lib/tc/normmix20-64.dist
@@ -104,6 +117,13 @@ QOSMATE_EXEC_FILES_BACKEND="
     $QOSMATE_AUTORATE_SCRIPT
     $QOSMATE_AUTORATE_SERVICE"
 QOSMATE_EXTRA_FILES_BACKEND="" # might be useful in the future?
+
+# Paths of backend files in versions which kept them under /etc (see post_update_1, post_update_2)
+QOSMATE_LEGACY_FILES_BACKEND="
+    /etc/qosmate.sh
+    /etc/qosmate-autorate.sh
+    /etc/qosmate-autorate-tc.sh
+    ${QOSMATE_D}/qosmate-defaults"
 
 
 ### Frontend files
@@ -304,18 +324,69 @@ print_file_list() {
     :
 }
 
+# Handles backend files in old paths under /etc which fail the md5 check, before the new version is installed.
+# - Saves a copy of manually modified files. The updater only does that for files which it overwrites.
+# - Removes the files from the registry. The updater of v1.6.2 and older tries to overwrite every registered file
+#   which fails the md5 check, also when the new version does not have it under that path, and then aborts.
+unregister_modified_legacy_files() {
+    local file reg_md5 curr_md5 unreg_files='' reg_file="$QOSMATE_FILES_REG_PATH_BACKEND" \
+        tmp_file="/tmp/qosmate_reg_tmp" mod_files_bk_dir="/tmp/qosmate_old_modified_files"
+
+    [ -s "$reg_file" ] || return 0
+
+    for file in $QOSMATE_LEGACY_FILES_BACKEND; do
+        reg_md5="$(awk -v f="$file" '$2 == f {print $1; exit}' "$reg_file")"
+        [ -n "$reg_md5" ] || continue
+        if [ -f "$file" ]; then
+            curr_md5="$(md5sum "$file")" && [ "${curr_md5%% *}" != "$reg_md5" ] || continue
+            log_msg -warn "File '$file' was manually modified - this version installs it to a new path and deletes the old file."
+            if try_mkdir -p "$mod_files_bk_dir" && cp "$file" "${mod_files_bk_dir}/${file##*/}"; then
+                log_msg "Saved a backup copy of manually modified file to ${mod_files_bk_dir}/${file##*/}"
+            else
+                log_msg -warn "Can not create a backup copy of manually modified file '$file'."
+            fi
+        fi
+        unreg_files="$unreg_files $file"
+    done
+
+    [ -n "$unreg_files" ] || return 0
+    awk -v unreg="$unreg_files" '
+        BEGIN { n = split(unreg, paths); for (i = 1; i <= n; i++) skip[paths[i]] }
+        !($2 in skip)
+    ' "$reg_file" > "$tmp_file" && mv "$tmp_file" "$reg_file" ||
+        { rm -f "$tmp_file"; error_out "Failed to unregister modified files."; return 1; }
+    :
+}
+
+# Deletes backend files left in their old paths under /etc and their entries in sysupgrade.conf.
+# The updater of v1.2.0 and later deletes the files as obsolete; this covers older updaters and manual installations.
+remove_legacy_files() {
+    local file sysupgr_file="/etc/sysupgrade.conf"
+
+    for file in $QOSMATE_LEGACY_FILES_BACKEND; do
+        if [ -f "$file" ]; then
+            log_msg "Deleting obsolete file '$file'."
+            rm -f "$file"
+        fi
+        [ -f "$sysupgr_file" ] && grep -qxF "$file" "$sysupgr_file" || continue
+        sed -i "\|^$file$|d" "$sysupgr_file"
+    done
+    :
+}
+
 # When updating, old version of the script should call post_update_[X] functions from the new version
 #   post_update_1 should be called via '/bin/sh <qosmate_init_preinst_path> post_update_1' *before* new version is installed
 #   post_update_2 should be called via '/bin/sh "$QOSMATE_SERVICE_PATH" post_update_2' *after* new version is installed
 # This allows flexibility when adding new features etc.
 post_update_1() {
-    :
+    unregister_modified_legacy_files
     # <do something...>
     return $?
 }
 
 post_update_2() {
     # <do something...>
+    remove_legacy_files
     migrate_config
     return $?
 }
@@ -989,7 +1060,7 @@ update() {
 
     if [ -n "$backend_upd_req" ] && "$QOSMATE_SERVICE_PATH" enabled; then
         log_msg "" "Restarting QoSmate."
-        ${QOSMATE_SERVICE_PATH} restart
+        ${QOSMATE_SERVICE_PATH} restart && SERVICE_RESTARTED=1 # global var
     fi
     :
 }
@@ -1163,7 +1234,7 @@ install_qosmate_files() {
 
 preserve_config_files() {
     local path save_req='' \
-        paths="$QOSMATE_MAIN_SCRIPT $QOSMATE_SERVICE_PATH $QOSMATE_HOTPLUG_SCRIPT $QOSMATE_D" \
+        paths="$QOSMATE_MAIN_SCRIPT $QOSMATE_DEFAULTS_FILE $QOSMATE_SERVICE_PATH $QOSMATE_HOTPLUG_SCRIPT $QOSMATE_D" \
         tmp_file="/tmp/qosmate_sysupgr" \
         sysupgr_file="/etc/sysupgrade.conf"
 
@@ -1859,23 +1930,54 @@ create_hotplug_script() {
     log_msg "" "Creating the hotplug script."
     cat > "$QOSMATE_HOTPLUG_SCRIPT" << 'EOF'
 #!/bin/sh
+# Generated by /etc/init.d/qosmate: sets qosmate up again when its WAN device was recreated
+# or has lost the qdiscs.
 
-[ -n "$DEVICE" ] || exit 0
-if [ "$ACTION" = ifup ]; then
-    . /lib/functions.sh
-    config_load qosmate || {
-        logger -t qosmate -p user.err "Failed to load config."
-        exit 1
-    }
-    config_get qosmate_enabled global enabled
-    if [ "$qosmate_enabled" = "1" ]; then
-        logger -t qosmate "Reloading qosmate.sh due to $ACTION of $INTERFACE ($DEVICE)"
-        /etc/init.d/qosmate enable
-        /etc/init.d/qosmate restart
-    else
-        logger -t qosmate "qosmate is disabled in the configuration. Not executing the script."
-    fi
+[ "$ACTION" = ifup ] && [ -n "$DEVICE" ] || exit 0
+
+. /lib/functions.sh
+config_load qosmate || {
+    logger -t qosmate -p user.err "Failed to load config."
+    exit 1
+}
+config_get qosmate_enabled global enabled
+[ "$qosmate_enabled" = 1 ] || {
+    logger -t qosmate "qosmate is disabled in the configuration. Not executing the script."
+    exit 0
+}
+
+# Not started since boot: leave the first start to the init script if the service is enabled.
+# This file survives a reboot, so the first ifups arrive before the init script has run.
+[ -d /tmp/qosmate ] || ! /etc/init.d/qosmate enabled || exit 0
+
+# Decide on the WAN device, not on $DEVICE: several interfaces share one device (wan and wan_6
+# on pppoe-wan), and WAN can be a lower device that no ifup names (eth1.7 under pppoe-wan).
+# A reconnect or a network restart recreates the device with a new ifindex and without qdiscs.
+config_get wan settings WAN
+ifindex='' setup_ifindex='' running_wan=''
+[ -r "/sys/class/net/$wan/ifindex" ] && read -r ifindex < "/sys/class/net/$wan/ifindex"
+# No WAN device yet: the ifup of the interface on top of it follows once it exists
+[ -n "$ifindex" ] || exit 0
+[ -s /tmp/qosmate_wan ] && read -r running_wan < /tmp/qosmate_wan
+[ -s /tmp/qosmate/wan_ifindex ] && read -r setup_ifindex < /tmp/qosmate/wan_ifindex
+
+# The qdiscs must still be the ones qosmate set up: another tool may have replaced them
+qdiscs=$(tc qdisc show dev "$wan" | cut -d' ' -f2,3; tc qdisc show dev "ifb-$wan" 2>/dev/null | cut -d' ' -f2,3)
+[ "$qdiscs" = "$(cat /tmp/qosmate/qdiscs 2>/dev/null)" ] || setup_ifindex=''
+
+# Custom or inline rules that are bound to a device (iif, oif, netdev hooks, flowtables) go stale
+# when another device is recreated, so the ifup of any other device still restarts for them
+if [ "$running_wan" = "$wan" ] && [ "$ifindex" = "$setup_ifindex" ] &&
+    { [ "$DEVICE" = "$wan" ] ||
+        ! grep -qsw -e iif -e oif -e device -e devices \
+            /etc/qosmate.d/custom_rules.nft /etc/qosmate.d/inline_dscptag.nft; }; then
+    [ "$DEVICE" = "$wan" ] &&
+        logger -t qosmate "Ignoring $ACTION of $INTERFACE ($DEVICE): qosmate is already set up on this device"
+    exit 0
 fi
+
+logger -t qosmate "Reloading qosmate.sh due to $ACTION of $INTERFACE ($DEVICE)"
+/etc/init.d/qosmate restart
 EOF
 }
 
@@ -1940,6 +2042,9 @@ prepare_legacy_installation() {
         esac
     done
 
+    # update() has restarted the service with the new files, nothing is left to start
+    [ -n "$SERVICE_RESTARTED" ] && return 0
+
     install_packages
     create_hotplug_script
 }
@@ -1966,6 +2071,8 @@ activate() {
 }
 
 start_service() {
+    SERVICE_RESTARTED= # global var, set by update()
+
     if [ "$UPD_CHANNEL" = package ]; then
         [ "$(uci -q get qosmate.global.enabled)" = 1 ] || return 0
         # OpenWrt starts every init script from the package post-install hook.
@@ -1973,8 +2080,14 @@ start_service() {
             [ -s "$QOSMATE_WAN_FILE" ] || return 0
             DISABLE_ON_STOP=0 stop_service || return 1
         fi
+        # After the stop above, which removes the directory
+        try_mkdir -p "$QOSMATE_RUN_DIR"
     else
+        # Created first: it tells the hotplug script that a start was attempted since boot
+        try_mkdir -p "$QOSMATE_RUN_DIR"
+
         prepare_legacy_installation || return 1
+        [ -n "$SERVICE_RESTARTED" ] && return 0 # see prepare_legacy_installation()
     fi
 
     load_and_fix_config || return 1
@@ -1997,12 +2110,21 @@ start_service() {
 
     [ "$UPD_CHANNEL" = package ] || preserve_config_files
 
-    try_mkdir -p "$QOSMATE_RUN_DIR"
-
     # Save the current WAN interface to a temporary file
     printf '%s\n' "$WAN" > "$QOSMATE_WAN_FILE" || return 1
 
+    # Read the ifindex before the setup: if the device is recreated meanwhile, the next ifup
+    # sees a different ifindex and the hotplug script runs the setup again
+    local wan_ifindex=''
+    [ -r "/sys/class/net/$WAN/ifindex" ] && read -r wan_ifindex < "/sys/class/net/$WAN/ifindex"
+    rm -f "$QOSMATE_WAN_IFINDEX_FILE"
+
     /bin/sh "$QOSMATE_MAIN_SCRIPT" || { error_out "Failed to start qosmate."; return 1; }
+
+    [ -n "$wan_ifindex" ] && printf '%s\n' "$wan_ifindex" > "$QOSMATE_WAN_IFINDEX_FILE"
+    # The qdiscs as set up, by kind and handle (the hotplug script compares them the same way)
+    { tc qdisc show dev "$WAN" | cut -d' ' -f2,3; tc qdisc show dev "ifb-$WAN" 2>/dev/null | cut -d' ' -f2,3; } \
+        > "${QOSMATE_RUN_DIR}/qdiscs"
 
     /etc/init.d/firewall reload || return 1
     if [ "$UPD_CHANNEL" != package ] || [ "${PKG_UPGRADE:-0}" != 1 ]; then
@@ -2069,9 +2191,13 @@ stop_service() {
     rm -f "$QOSMATE_WAN_FILE"
     rm -rf "$QOSMATE_RUN_DIR"
 
-    print_msg "Reloading network service..."
-    /etc/init.d/network reload
-    /etc/init.d/firewall reload
+    # A restart skips both reloads: start_service reloads the firewall anyway, and none of the
+    # cleanup above needs a network reload (which also reloads wireless)
+    if [ -z "$FROM_RESTART" ]; then
+        print_msg "Reloading network service..."
+        /etc/init.d/network reload
+        /etc/init.d/firewall reload
+    fi
     log_msg "Service stopped"
 }
 
@@ -2269,7 +2395,7 @@ status_service() {
 }
 
 restart() {
-    DISABLE_ON_STOP=0 stop_service
+    FROM_RESTART=1 DISABLE_ON_STOP=0 stop_service
     sleep 1 # Ensure all processes have been properly terminated
     start_service
 }

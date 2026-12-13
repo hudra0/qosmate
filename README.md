@@ -98,7 +98,6 @@ Install the QoSmate backend (which contains a main script/init script/hotplug an
 ```bash
 LATEST_TAG=$(uclient-fetch -O - https://api.github.com/repos/hudra0/qosmate/releases/latest 2>/dev/null | grep -o '"tag_name":"[^"]*' | sed 's/"tag_name":"//') && \
 uclient-fetch -O /etc/init.d/qosmate https://raw.githubusercontent.com/hudra0/qosmate/$LATEST_TAG/etc/init.d/qosmate && chmod +x /etc/init.d/qosmate && \
-uclient-fetch -O /etc/qosmate.sh https://raw.githubusercontent.com/hudra0/qosmate/$LATEST_TAG/etc/qosmate.sh && chmod +x /etc/qosmate.sh && \
 [ ! -f /etc/config/qosmate ] && uclient-fetch -O /etc/config/qosmate https://raw.githubusercontent.com/hudra0/qosmate/$LATEST_TAG/etc/config/qosmate; \
 /etc/init.d/qosmate enable
 ```
@@ -115,6 +114,7 @@ uclient-fetch -O /www/luci-static/resources/view/qosmate/hfsc.js https://raw.git
 uclient-fetch -O /www/luci-static/resources/view/qosmate/cake.js https://raw.githubusercontent.com/hudra0/luci-app-qosmate/$LATEST_TAG/htdocs/luci-static/resources/view/cake.js && \
 uclient-fetch -O /www/luci-static/resources/view/qosmate/advanced.js https://raw.githubusercontent.com/hudra0/luci-app-qosmate/$LATEST_TAG/htdocs/luci-static/resources/view/advanced.js && \
 uclient-fetch -O /www/luci-static/resources/view/qosmate/rules.js https://raw.githubusercontent.com/hudra0/luci-app-qosmate/$LATEST_TAG/htdocs/luci-static/resources/view/rules.js && \
+uclient-fetch -O /www/luci-static/resources/view/qosmate/ratelimits.js https://raw.githubusercontent.com/hudra0/luci-app-qosmate/$LATEST_TAG/htdocs/luci-static/resources/view/ratelimits.js && \
 uclient-fetch -O /www/luci-static/resources/view/qosmate/connections.js https://raw.githubusercontent.com/hudra0/luci-app-qosmate/$LATEST_TAG/htdocs/luci-static/resources/view/connections.js && \
 uclient-fetch -O /www/luci-static/resources/view/qosmate/custom_rules.js https://raw.githubusercontent.com/hudra0/luci-app-qosmate/$LATEST_TAG/htdocs/luci-static/resources/view/custom_rules.js && \
 uclient-fetch -O /www/luci-static/resources/view/qosmate/ipsets.js https://raw.githubusercontent.com/hudra0/luci-app-qosmate/$LATEST_TAG/htdocs/luci-static/resources/view/ipsets.js && \
@@ -1323,17 +1323,20 @@ To remove QoSmate from your OpenWrt router:
 ```
 /etc/init.d/qosmate stop
 ```
-2. Remove the QoSmate files:
+2. Remove the QoSmate files, including your configuration and custom rules:
 ```
-rm /etc/init.d/qosmate /etc/qosmate.sh /etc/config/qosmate
+rm -r /etc/init.d/qosmate /etc/init.d/qosmate-autorate /usr/lib/qosmate /usr/share/qosmate /etc/qosmate.d /etc/config/qosmate
+rm /usr/lib/tc/experimental.dist /usr/lib/tc/normal.dist /usr/lib/tc/normmix20-64.dist /usr/lib/tc/pareto.dist /usr/lib/tc/paretonormal.dist
+sed -i '/qosmate/d' /etc/sysupgrade.conf
 ```
 3. Remove the LuCI frontend files:
 ```
 rm -r /www/luci-static/resources/view/qosmate
 rm /usr/share/luci/menu.d/luci-app-qosmate.json
 rm /usr/share/rpcd/acl.d/luci-app-qosmate.json
+rm /usr/libexec/rpcd/luci.qosmate /usr/libexec/rpcd/luci.qosmate_stats
 ```
-4. vRestart the rpcd and uhttpd services:
+4. Restart the rpcd and uhttpd services:
 ```
 /etc/init.d/rpcd restart
 /etc/init.d/uhttpd restart
@@ -1565,6 +1568,18 @@ Where:
 - `63`: Mask to extract the DSCP value
 - `128`: Conditional bit to verify marked connections
 
+### TC library layout
+
+Traffic control setup lives under `/usr/lib/qosmate/`:
+
+- `qosmate-lib-tc.sh` — shared primitives (overhead/link params, IFB/ctinfo, direction enable/disable) and orchestration via `setup_tc`
+- Mode libraries loaded on demand by root qdisc:
+  - `qosmate-lib-hfsc-hybrid.sh` (HFSC and Hybrid)
+  - `qosmate-lib-cake.sh`
+  - `qosmate-lib-htb.sh`
+
+`qosmate.sh` in the same directory sources the shared TC library and calls `setup_tc` after nftables rules are in place.
+
 ### Hardware Compatibility
 
 While QoSmate works on most OpenWrt devices, some older devices or specific hardware or kernel configurations might have limitations in DSCP handling, particularly in how they interpret IP header bits for connection tracking.
@@ -1572,6 +1587,12 @@ While QoSmate works on most OpenWrt devices, some older devices or specific hard
 ## Contributing
 
 Contributions to QoSmate are welcome! Please submit issues and pull requests on the GitHub repository.
+
+### Repository layout
+
+Some files are installed to a different path than they have in this repository. `file_fixups.txt` lists them and the updater applies the list during installation. For example, `etc/qosmate.sh` is installed as `/usr/lib/qosmate/qosmate.sh`, and `etc/config/qosmate` holds the default config and is installed as `/usr/share/qosmate/qosmate-defaults`. All other files are installed to the path they have in the repository.
+
+`etc/qosmate.sh` and `etc/config/qosmate` have to stay where they are. The updater of v1.1.0 and older and the install commands of earlier versions of this README download them from these paths.
 
 ## Acknowledgements
 

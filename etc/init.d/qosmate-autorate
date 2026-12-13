@@ -7,7 +7,7 @@ USE_PROCD=1
 START=99
 STOP=01
 
-AUTORATE_SCRIPT=/etc/qosmate-autorate.sh
+AUTORATE_SCRIPT=/usr/lib/qosmate/qosmate-autorate.sh
 
 . /lib/functions.sh
 
