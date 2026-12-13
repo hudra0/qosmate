@@ -2049,6 +2049,7 @@ prepare_legacy_installation() {
 
     install_packages
     create_hotplug_script
+    :
 }
 
 activate() {
@@ -2133,8 +2134,13 @@ start_service() {
     { tc qdisc show dev "$WAN" | cut -d' ' -f2,3; tc qdisc show dev "ifb-$WAN" 2>/dev/null | cut -d' ' -f2,3; } \
         > "${QOSMATE_RUN_DIR}/qdiscs"
 
-    /etc/init.d/firewall reload || return 1
-    if [ "$UPD_CHANNEL" != package ] || [ "${PKG_UPGRADE:-0}" != 1 ]; then
+    if [ "$UPD_CHANNEL" = package ]; then
+        # A failed reload fails the start, so that activate can roll back
+        /etc/init.d/firewall reload || { error_out "Failed to reload the firewall."; return 1; }
+        # An upgrade keeps the autostart as the user has set it
+        [ "${PKG_UPGRADE:-0}" = 1 ] || enabled || /etc/init.d/qosmate enable || return 1
+    else
+        /etc/init.d/firewall reload &&
         enabled || /etc/init.d/qosmate enable || return 1
     fi
 
