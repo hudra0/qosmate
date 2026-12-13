@@ -213,8 +213,14 @@ calculate_new_rate() {
     elif [ "$load_percent" -ge 75 ] && [ "$latency_delta" -lt "$AUTORATE_LAT_INC_THR" ]; then
         [ "$time_since_change" -ge "$AUTORATE_REFRACT_INC" ] && _rate_result=$((current_rate * AUTORATE_ADJ_UP / 100))
     elif [ "$load_percent" -lt 50 ]; then
-        [ "$current_rate" -gt "$base_rate" ] && _rate_result=$((current_rate * 98 / 100))
-        [ "$current_rate" -lt "$base_rate" ] && _rate_result=$((current_rate * 101 / 100))
+        # Drift towards the base rate and stop there
+        if [ "$current_rate" -gt "$base_rate" ]; then
+            _rate_result=$((current_rate * 98 / 100))
+            [ "$_rate_result" -lt "$base_rate" ] && _rate_result=$base_rate
+        elif [ "$current_rate" -lt "$base_rate" ]; then
+            _rate_result=$((current_rate * 101 / 100))
+            [ "$_rate_result" -gt "$base_rate" ] && _rate_result=$base_rate
+        fi
     fi
     
     # Inline clamp
