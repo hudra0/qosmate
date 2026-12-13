@@ -19,14 +19,21 @@ $(eval $(StagePackage))
 MAKE
 
 root=$work/root
-for file in etc/init.d/qosmate etc/init.d/qosmate-autorate etc/qosmate.sh etc/qosmate-autorate.sh; do
-    test -x "$root/$file"
-done
-for file in etc/qosmate-autorate-tc.sh etc/hotplug.d/iface/13-qosmateHotplug etc/uci-defaults/90-qosmate-package usr/lib/tc/*.dist; do
+# The package ships the files the updater installs, at the same paths and with the same modes.
+# It adds the UCI config, the migration script and the hotplug script.
+busybox ash "$root/etc/init.d/qosmate" print_file_list BACKEND ALL | sort > "$work/updater"
+busybox ash "$root/etc/init.d/qosmate" print_file_list BACKEND EXEC > "$work/exec"
+(cd "$root" && find . -type f | sed 's|^\.||') | grep -Fxv -e /etc/config/qosmate \
+    -e /etc/uci-defaults/90-qosmate-package -e /etc/hotplug.d/iface/13-qosmateHotplug | sort > "$work/staged"
+diff "$work/updater" "$work/staged"
+while read -r file; do
+    test -s "$root$file"
+    if grep -Fxq "$file" "$work/exec"; then test -x "$root$file"; else test ! -x "$root$file"; fi
+done < "$work/updater"
+for file in etc/hotplug.d/iface/13-qosmateHotplug etc/uci-defaults/90-qosmate-package; do
     test -s "$root/$file"
 done
-test ! -e "$root/usr/lib/tc/m_xt.so"
-cmp "$root/etc/config/qosmate" "$root/etc/qosmate.d/qosmate-defaults"
+cmp "$root/etc/config/qosmate" "$root/usr/share/qosmate/qosmate-defaults"
 sed -n '/^config global /,/^$/p' "$root/etc/config/qosmate" | grep -q "option enabled '0'"
 
 busybox ash -e -s "$root" <<'ASH'
