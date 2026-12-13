@@ -2119,9 +2119,13 @@ stop_service() {
     rm -f /tmp/qosmate_wan
     rm -rf "$QOSMATE_RUN_DIR"
 
-    print_msg "Reloading network service..."
-    /etc/init.d/network reload
-    /etc/init.d/firewall reload
+    # A restart skips both reloads: start_service reloads the firewall anyway, and none of the
+    # cleanup above needs a network reload (which also reloads wireless)
+    if [ -z "$FROM_RESTART" ]; then
+        print_msg "Reloading network service..."
+        /etc/init.d/network reload
+        /etc/init.d/firewall reload
+    fi
     log_msg "Service stopped"
 }
 
@@ -2319,7 +2323,7 @@ status_service() {
 }
 
 restart() {
-    DISABLE_ON_STOP=0 stop_service
+    FROM_RESTART=1 DISABLE_ON_STOP=0 stop_service
     sleep 1 # Ensure all processes have been properly terminated
     start_service
 }
