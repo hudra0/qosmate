@@ -392,9 +392,9 @@ post_update_1() {
 post_update_2() {
     # <do something...>
     remove_legacy_files
+    migrate_config || return 1
     # apk keeps the package's conffiles across a sysupgrade: drop what a script installation listed
     [ "$UPD_CHANNEL" != package ] || PRESERVE_CONFIG_FILES=0 preserve_config_files >/dev/null
-    migrate_config
     return $?
 }
 

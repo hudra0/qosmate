@@ -100,6 +100,13 @@ test ! -e "$QOSMATE_HOTPLUG_SCRIPT"
 start_result=0
 activate
 test "$global_enabled" = 1
+# A failed sysupgrade.conf cleanup must fail the uci-defaults script, so that it runs again.
+remove_legacy_files() { :; }
+migrate_config() { :; }
+preserve_config_files() { return 1; }
+if post_update_2; then exit 52; fi
+preserve_config_files() { :; }
+post_update_2
 ASH
 
 echo "Core package checks passed"
