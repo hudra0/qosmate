@@ -80,16 +80,19 @@ global_enabled=1
 pkgname=qosmate start_service
 pkgname=qosmate stop_service
 test "$global_enabled" = 1
-# rc.common hides this failure from start callers. Activation must report it and roll back.
+# rc.common hides this failure from start callers. Activation must report it and roll back,
+# which removes the hotplug script that start_service creates before its checks.
 start() { return 0; }
 start_service() {
     test "$global_enabled" = 1 || exit 49
+    : > "$QOSMATE_HOTPLUG_SCRIPT"
     return "$start_result"
 }
 global_enabled=0
 start_result=7
 if activate; then exit 50; else test "$?" = 7; fi
 test "$global_enabled" = 0
+test ! -e "$QOSMATE_HOTPLUG_SCRIPT"
 start_result=0
 activate
 test "$global_enabled" = 1

@@ -2077,7 +2077,8 @@ activate() {
     rv=$?
     uci set "qosmate.global.enabled=$previous" && uci commit qosmate ||
         error_out "Failed to restore qosmate.global.enabled after activation failed."
-    [ ! -s "$QOSMATE_WAN_FILE" ] || DISABLE_ON_STOP=0 stop_service
+    # Also when nothing was set up: start_service creates the hotplug script before its checks
+    DISABLE_ON_STOP=0 stop_service
     error_out "Activation failed, qosmate stays disabled."
     return "$rv"
 }
