@@ -42,6 +42,7 @@ test "$UPD_CHANNEL" = package
 test "$VERSION" != dev
 QOSMATE_WAN_FILE=$root/wan
 QOSMATE_HOTPLUG_SCRIPT=$root/hotplug
+QOSMATE_NFT_INCLUDE=$root/dscptag.nft
 
 logger() { :; }
 apk() {
@@ -67,10 +68,13 @@ nft() { test "$*" = 'destroy table inet dscptag' || exit 51; nft_cleanup=1; }
 prepare_legacy_installation() { exit 46; }
 load_and_fix_config() { test "$1" = -nofix || exit 47; }
 start_service
-# A hotplug script and the dscptag table can be left from before a reboot. An idle stop removes them.
+# A hotplug script, the nft include and the dscptag table can be left from before a reboot.
+# An idle stop removes them.
 : > "$QOSMATE_HOTPLUG_SCRIPT"
+: > "$QOSMATE_NFT_INCLUDE"
 stop_service
 test ! -e "$QOSMATE_HOTPLUG_SCRIPT"
+test ! -e "$QOSMATE_NFT_INCLUDE"
 test "$nft_cleanup" = 1
 health_check | grep -q 'service:disabled;config:ok;packages:ok;.*errors=0'
 check_version | grep -q '^qosmate-'
