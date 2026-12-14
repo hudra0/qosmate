@@ -2109,12 +2109,15 @@ start_service() {
 
     load_and_fix_config || return 1
 
-    if [ "$UPD_CHANNEL" = package ] && ! ip link show dev "$WAN" >/dev/null 2>&1; then
-        error_out "Configured WAN device '$WAN' does not exist."
-        return 1
-    fi
-
-    if [ "$UPD_CHANNEL" != package ]; then
+    if [ "$UPD_CHANNEL" = package ]; then
+        if ! ip link show dev "$WAN" >/dev/null 2>&1; then
+            error_out "Configured WAN device '$WAN' does not exist."
+            return 1
+        fi
+        # Before anything is set up, so that the stop after a failed start removes all of it
+        printf '%s\n' "$WAN" > "$QOSMATE_WAN_FILE" || return 1
+    else
+        # Enable the global option
         uci set qosmate.global.enabled='1'
         uci commit qosmate
         export global_enabled=1
@@ -2125,10 +2128,12 @@ start_service() {
     nft destroy table inet qosmate_custom
     nft -f "$QOSMATE_CUSTOM_RULES_FILE"
 
-    [ "$UPD_CHANNEL" = package ] || preserve_config_files
+    if [ "$UPD_CHANNEL" != package ]; then
+        preserve_config_files # Add config files to sysupgrade.conf
 
-    # Save the current WAN interface to a temporary file
-    printf '%s\n' "$WAN" > "$QOSMATE_WAN_FILE" || return 1
+        # Save the current WAN interface to a temporary file
+        printf '%s\n' "$WAN" > "$QOSMATE_WAN_FILE"
+    fi
 
     # Read the ifindex before the setup: if the device is recreated meanwhile, the next ifup
     # sees a different ifindex and the hotplug script runs the setup again
