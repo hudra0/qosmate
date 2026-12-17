@@ -1,0 +1,12 @@
+#!/bin/sh
+
+# apk can stage replacements for files the legacy installer put under /etc.
+# Adopt software files only. The existing UCI configuration and NFT rules are user data.
+if [ "${PKG_UPGRADE:-0}" != 1 ]; then
+    for path in /etc/init.d/qosmate /etc/init.d/qosmate-autorate; do
+        [ ! -f "$path.apk-new" ] || mv "$path.apk-new" "$path" || exit 1
+    done
+fi
+
+# Deletes what a script installation left behind: files in old paths and its sysupgrade.conf entries
+/bin/sh /etc/init.d/qosmate post_update_2

@@ -25,6 +25,11 @@ start_service() {
     config_get wan settings WAN
     config_get downrate settings DOWNRATE
     [ -z "$wan" ] && return 1
+    # apk starts every init script of the package, also while qosmate is off or set up elsewhere
+    if grep -qx 'UPD_CHANNEL="package"' /etc/init.d/qosmate; then
+        config_get_bool enabled global enabled 0
+        [ "$enabled" = 1 ] && [ "$wan" = "$(cat /tmp/qosmate_wan 2>/dev/null)" ] || return 0
+    fi
     case "${downrate:-0}" in
         0|*[!0-9]*) tc qdisc show dev "$wan" 2>/dev/null | grep -E -q "hfsc|cake|htb" || return 1 ;;
         *) ip link show "ifb-$wan" >/dev/null 2>&1 || return 1 ;;
