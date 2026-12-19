@@ -20,6 +20,18 @@ EXTRA_HELP="
 
 REQUIRED_PACKAGES="kmod-sched ip-full kmod-veth tc-full kmod-netem kmod-sched-ctinfo kmod-ifb kmod-sched-cake kmod-sched-red luci-lib-jsonc lua jq coreutils-sleep"
 
+if [ "$UPD_CHANNEL" = package ]; then
+    EXTRA_COMMANDS="activate check_version auto_setup auto_setup_noninteractive auto_setup_detached validate_custom_rules health_check"
+    EXTRA_HELP="
+        activate                   Enable qosmate and start it (start and restart act only once it is enabled)
+        check_version              Show installed package versions
+        auto_setup                 Automatically configure qosmate
+        auto_setup_noninteractive  Automatically configure qosmate with no interaction
+        auto_setup_detached        Start the non-interactive auto-setup in the background
+        validate_custom_rules      Validate custom rules
+        health_check               Check if QoSmate is properly configured and running"
+fi
+
 ### Utility vars
 _NL_='
 '
@@ -61,6 +73,7 @@ QOSMATE_LIB_HTB=${QOSMATE_LIB_DIR}/qosmate-lib-htb.sh
 
 export QOSMATE_LIB_TC QOSMATE_LIB_HFSC_HYBRID QOSMATE_LIB_CAKE QOSMATE_LIB_HTB
 QOSMATE_RUN_DIR=/tmp/qosmate
+QOSMATE_WAN_FILE=/tmp/qosmate_wan
 # ifindex of the WAN device at the last successful setup (the hotplug script repeats this path)
 QOSMATE_WAN_IFINDEX_FILE=${QOSMATE_RUN_DIR}/wan_ifindex
 QOSMATE_AUTO_SETUP_OUTPUT=/tmp/qosmate_auto_setup_output.txt
@@ -77,6 +90,7 @@ QOSMATE_FILES_REG_PATH_FRONTEND=${QOSMATE_D}/frontend_reg.md5
 QOSMATE_SERVICE_PATH=/etc/init.d/qosmate
 QOSMATE_MAIN_SCRIPT=${QOSMATE_LIB_DIR}/qosmate.sh
 QOSMATE_HOTPLUG_SCRIPT=/etc/hotplug.d/iface/13-qosmateHotplug
+QOSMATE_NFT_INCLUDE=/usr/share/nftables.d/ruleset-post/dscptag.nft
 
 # stores the version and update channel
 QOSMATE_VERSION_FILE_BACKEND=$QOSMATE_SERVICE_PATH
@@ -378,7 +392,9 @@ post_update_1() {
 post_update_2() {
     # <do something...>
     remove_legacy_files
-    migrate_config
+    migrate_config || return 1
+    # apk keeps the package's conffiles across a sysupgrade: drop what a script installation listed
+    [ "$UPD_CHANNEL" != package ] || PRESERVE_CONFIG_FILES=0 preserve_config_files >/dev/null
     return $?
 }
 
@@ -714,6 +730,11 @@ get_component_spec() {
 # 1 - error
 # 254 - update available
 check_version() {
+    if [ "$UPD_CHANNEL" = package ]; then
+        print_msg "Update channel: package" "Installed QoSmate packages:"
+        apk --no-network list --installed qosmate luci-app-qosmate
+        return $?
+    fi
     local origin notify_origin components='' components_arg='' component notify_component cv_version cv_upd_channel local_version \
         upd_avail='' no_print_tip=
 
@@ -784,6 +805,10 @@ check_version() {
 # -f : force update
 # -i : ignore previous cache results
 update() {
+    if [ "$UPD_CHANNEL" = package ]; then
+        error_out "QoSmate is managed by apk. Use the OpenWrt package manager to update it."
+        return 1
+    fi
     upd_failed() {
         rm -rf "${QOSMATE_UPD_DIR:-?}"
         [ -n "$*" ] && error_out "$@"
@@ -1888,6 +1913,10 @@ install_packages() {
 }
 
 check_package_status() {
+    if [ "$UPD_CHANNEL" = package ]; then
+        apk --no-network info --installed qosmate >/dev/null
+        return $?
+    fi
     local missing_packages=""
     
     for pkg in $REQUIRED_PACKAGES; do
@@ -1980,12 +2009,7 @@ manage_custom_rules_file() {
     esac
 }
 
-start_service() {
-    SERVICE_RESTARTED= # global var, set by update()
-
-    # Created first: it tells the hotplug script that a start was attempted since boot
-    try_mkdir -p "$QOSMATE_RUN_DIR"
-
+prepare_legacy_installation() {
     # handle first run after installation or update from older versions
     if [ "$VERSION" = dev ]; then
         log_msg "" "Completing the upgrade of the update mechanism..."
@@ -2029,25 +2053,87 @@ start_service() {
     [ -n "$SERVICE_RESTARTED" ] && return 0
 
     install_packages
-
     create_hotplug_script
+    :
+}
+
+activate() {
+    local previous rv
+    previous=$(uci -q get qosmate.global.enabled) || {
+        error_out "Option 'enabled' is missing in section 'global' of $QOSMATE_CFG_FILE."
+        return 1
+    }
+    if [ "$previous" = 1 ]; then
+        # qosmate may be running: a start on top of that would set it up a second time
+        restart
+        return $?
+    fi
+    uci set qosmate.global.enabled=1 || return 1
+    if ! uci commit qosmate; then
+        uci -q revert qosmate.global.enabled
+        return 1
+    fi
+    # rc.common's start wrapper reports procd registration, even when setup fails.
+    start_service && return 0
+    rv=$?
+    uci set "qosmate.global.enabled=$previous" && uci commit qosmate ||
+        error_out "Failed to restore qosmate.global.enabled after activation failed."
+    # Also when nothing was set up: start_service creates the hotplug script before its checks
+    DISABLE_ON_STOP=0 stop_service
+    error_out "Activation failed, qosmate stays disabled."
+    return "$rv"
+}
+
+start_service() {
+    SERVICE_RESTARTED= # global var, set by update()
+
+    if [ "$UPD_CHANNEL" = package ]; then
+        [ "$(uci -q get qosmate.global.enabled)" = 1 ] || return 0
+        # OpenWrt starts every init script from the package post-install hook.
+        if [ "${pkgname:-}" = qosmate ]; then
+            [ -s "$QOSMATE_WAN_FILE" ] || return 0
+            # qosmate is running: restart it with the new files. Only errors are shown, the rest
+            # would fill several screens in the middle of apk's output.
+            pkgname='' restart >/dev/null
+            return $?
+        fi
+        try_mkdir -p "$QOSMATE_RUN_DIR"
+        create_hotplug_script
+    else
+        # Created first: it tells the hotplug script that a start was attempted since boot
+        try_mkdir -p "$QOSMATE_RUN_DIR"
+
+        prepare_legacy_installation || return 1
+        [ -n "$SERVICE_RESTARTED" ] && return 0 # see prepare_legacy_installation()
+    fi
 
     load_and_fix_config || return 1
 
-    # Enable the global option
-    uci set qosmate.global.enabled='1'
-    uci commit qosmate
-    export global_enabled=1
+    if [ "$UPD_CHANNEL" = package ]; then
+        if ! ip link show dev "$WAN" >/dev/null 2>&1; then
+            error_out "Configured WAN device '$WAN' does not exist."
+            return 1
+        fi
+        # Before anything is set up, so that the stop after a failed start removes all of it
+        printf '%s\n' "$WAN" > "$QOSMATE_WAN_FILE" || return 1
+    else
+        # Enable the global option
+        uci set qosmate.global.enabled='1'
+        uci commit qosmate
+        export global_enabled=1
+    fi
 
     # Create custom rules file if it doesn't exist
     manage_custom_rules_file create
     nft destroy table inet qosmate_custom
     nft -f "$QOSMATE_CUSTOM_RULES_FILE"
 
-    preserve_config_files # Add config files to sysupgrade.conf
+    if [ "$UPD_CHANNEL" != package ]; then
+        preserve_config_files # Add config files to sysupgrade.conf
 
-    # Save the current WAN interface to a temporary file
-    printf '%s\n' "$WAN" > /tmp/qosmate_wan
+        # Save the current WAN interface to a temporary file
+        printf '%s\n' "$WAN" > "$QOSMATE_WAN_FILE"
+    fi
 
     # Read the ifindex before the setup: if the device is recreated meanwhile, the next ifup
     # sees a different ifindex and the hotplug script runs the setup again
@@ -2062,8 +2148,15 @@ start_service() {
     { tc qdisc show dev "$WAN" | cut -d' ' -f2,3; tc qdisc show dev "ifb-$WAN" 2>/dev/null | cut -d' ' -f2,3; } \
         > "${QOSMATE_RUN_DIR}/qdiscs"
 
-    /etc/init.d/firewall reload &&
-    enabled || /etc/init.d/qosmate enable || return 1
+    if [ "$UPD_CHANNEL" = package ]; then
+        # A failed reload fails the start, so that activate can roll back
+        /etc/init.d/firewall reload || { error_out "Failed to reload the firewall."; return 1; }
+        # An upgrade keeps the autostart as the user has set it
+        [ "${PKG_UPGRADE:-0}" = 1 ] || enabled || /etc/init.d/qosmate enable || return 1
+    else
+        /etc/init.d/firewall reload &&
+        enabled || /etc/init.d/qosmate enable || return 1
+    fi
 
     # Start autorate service if enabled (separate procd-managed service)
     if [ "$AUTORATE_ENABLED" = "1" ] && [ -f /etc/init.d/qosmate-autorate ]; then
@@ -2076,8 +2169,27 @@ start_service() {
 }
 
 stop_service() {
-    # Read the old WAN interface from the temporary file
-    OLD_WAN=$(cat /tmp/qosmate_wan 2>/dev/null)
+    # Keep user settings during package removal. OpenWrt disables the init links itself.
+    local persist_stop="${DISABLE_ON_STOP:-1}"
+    if [ "$UPD_CHANNEL" = package ]; then
+        [ "${pkgname:-}" != qosmate ] && [ "$(uci -q get qosmate.global.enabled)" = 1 ] || persist_stop=0
+    fi
+    if [ "$persist_stop" != 0 ] && [ -z "$FROM_SHUTDOWN" ]; then
+        /etc/init.d/qosmate-autorate disable 2>/dev/null
+        disable
+        uci set qosmate.global.enabled='0'
+        uci commit qosmate
+    fi
+
+    # A clean or disabled package owns no live qdiscs on the configured WAN.
+    if [ "$UPD_CHANNEL" = package ] && [ ! -s "$QOSMATE_WAN_FILE" ]; then
+        # The hotplug script and the nft include are on flash and can be left from before a reboot.
+        # fw4 loads the include again at every boot, also after the package was removed.
+        rm -f "$QOSMATE_HOTPLUG_SCRIPT" "$QOSMATE_NFT_INCLUDE"
+        nft destroy table inet dscptag
+        return 0
+    fi
+    OLD_WAN=$(cat "$QOSMATE_WAN_FILE" 2>/dev/null)
     if [ -z "$OLD_WAN" ]; then
         # If the temporary file doesn't exist, fall back to WAN from config
         load_and_fix_config
@@ -2089,21 +2201,12 @@ stop_service() {
     # Stop autorate service (separate procd-managed service)
     /etc/init.d/qosmate-autorate stop 2>/dev/null
 
-    # Only disable if not in shutdown and not in restart
-    if [ "$DISABLE_ON_STOP" != "0" ] && [ -z "$FROM_SHUTDOWN" ]; then
-        # Keep autorate enable-state in sync with qosmate disable-state.
-        /etc/init.d/qosmate-autorate disable 2>/dev/null
-        disable
-        uci set qosmate.global.enabled='0'
-        uci commit qosmate
-    fi
-
     # Remove custom rules table
     nft destroy table inet qosmate_custom
 
     ## Delete files
     rm -f "$QOSMATE_HOTPLUG_SCRIPT"
-    rm -f /usr/share/nftables.d/ruleset-post/dscptag.nft
+    rm -f "$QOSMATE_NFT_INCLUDE"
 
     ## Delete the old qdiscs and IFB associated with the old WAN interface
     tc qdisc del dev "$OLD_WAN" root > /dev/null 2>&1
@@ -2116,7 +2219,7 @@ stop_service() {
     nft destroy table inet dscptag
 
     # Remove temporary/runtime files
-    rm -f /tmp/qosmate_wan
+    rm -f "$QOSMATE_WAN_FILE"
     rm -rf "$QOSMATE_RUN_DIR"
 
     # A restart skips both reloads: start_service reloads the firewall anyway, and none of the
@@ -2665,8 +2768,10 @@ try_auto_setup() {
     grep -E "option (WAN|DOWNRATE|UPRATE)" "$QOSMATE_CFG_FILE"
 
 
+    local apply_action=restart
+    [ "$UPD_CHANNEL" = package ] && apply_action=activate
     print_msg "Auto-setup complete. qosmate has been configured with detected settings." \
-        "To apply these changes, please restart qosmate by running: $QOSMATE_SERVICE_PATH restart"
+        "To apply these changes, run: $QOSMATE_SERVICE_PATH $apply_action"
     :
 }
 
@@ -2719,6 +2824,16 @@ health_check() {
         errors=$((errors + 1))
     fi
 
+    if [ "$UPD_CHANNEL" = package ] && [ "$config_status" = ok ] &&
+            [ "$global_enabled" != 1 ] && [ ! -s "$QOSMATE_WAN_FILE" ]; then
+        if check_package_status; then
+            echo "status=service:disabled;config:ok;packages:ok;;errors=0"
+            return 0
+        fi
+        echo "status=service:disabled;config:ok;packages:missing:qosmate;;errors=1"
+        return 1
+    fi
+
     # Check global:enabled and if the service is enabled
     enabled && service_enabled=1
 
@@ -2759,6 +2874,18 @@ health_check() {
     fi
 
     status="${status}config:${config_status};"
+
+    if [ "$UPD_CHANNEL" = package ]; then
+        if check_package_status; then
+            status="${status}packages:ok;"
+        else
+            status="${status}packages:missing:qosmate;"
+            errors=$((errors + 1))
+        fi
+        echo "status=$status;errors=$errors"
+        [ "$errors" -eq 0 ]
+        return $?
+    fi
 
     # Check required packages
     local missing_packages=""

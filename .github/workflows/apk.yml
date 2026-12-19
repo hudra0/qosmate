@@ -1,0 +1,142 @@
+name: OpenWrt APK feed
+
+on:
+  pull_request:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+env:
+  SDK_TAG: x86_64-25.12.6@sha256:a17d6436f7add9207513b6edd0370f5a1aeeceeedf3c9080de8909112892f261
+
+jobs:
+  build:
+    if: github.event_name != 'release' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Test the core package lifecycle
+        run: |
+          if ! command -v busybox >/dev/null; then sudo apt-get install -y busybox; fi
+          sh tests/core-package.sh
+
+      # A release pairs both repos at the same tag. Other builds take the frontend's main branch.
+      - name: Check out the LuCI app
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ github.repository_owner }}/luci-app-qosmate
+          ref: ${{ github.event.release.tag_name || 'main' }}
+          path: luci-app-qosmate
+          persist-credentials: false
+
+      - name: Stage both OpenWrt package recipes
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/feed/qosmate" "$RUNNER_TEMP/feed/luci-app-qosmate" "$RUNNER_TEMP/artifacts"
+          cp -a Makefile etc usr "$RUNNER_TEMP/feed/qosmate/"
+          cp -a luci-app-qosmate/Makefile luci-app-qosmate/LICENSE luci-app-qosmate/htdocs luci-app-qosmate/root \
+            "$RUNNER_TEMP/feed/luci-app-qosmate/"
+          if [[ -n "$RELEASE_TAG" ]]; then
+            # Both packages get the version of the release tag, so no file needs a bump before tagging.
+            [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+              echo "Release tag $RELEASE_TAG is not of the form vX.Y.Z" >&2
+              exit 1
+            }
+            sed -i "s/^PKG_VERSION:=.*/PKG_VERSION:=${RELEASE_TAG#v}/" "$RUNNER_TEMP"/feed/*/Makefile
+          fi
+
+      - name: Check out the OpenWrt SDK build entry point
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: openwrt/gh-action-sdk
+          ref: f5813d30eeef3534b58ac7e79c5d8842b6035434
+          path: sdk-action
+          persist-credentials: false
+
+      - name: Build the two architecture-independent APKs
+        run: |
+          sudo chown -R 1000:1000 "$RUNNER_TEMP/feed" "$RUNNER_TEMP/artifacts"
+          # Compile only our scripts and data. The router resolves dependencies from OpenWrt.
+          docker run --rm --env NO_DEPS=1 --env FEEDNAME=qosmate_feed \
+            --env 'PACKAGES=qosmate luci-app-qosmate' \
+            --volume "$RUNNER_TEMP/feed:/feed" --volume "$RUNNER_TEMP/artifacts:/artifacts" \
+            --volume "$PWD/sdk-action/entrypoint.sh:/entrypoint.sh:ro" \
+            --entrypoint bash "ghcr.io/openwrt/sdk:$SDK_TAG" /entrypoint.sh
+
+      - name: Verify the signed feed and LuCI package
+        run: |
+          mkdir packages
+          find "$RUNNER_TEMP/artifacts/bin" -type f \
+            \( -name 'qosmate-*.apk' -o -name 'luci-app-qosmate-*.apk' \) \
+            -exec cp -t packages {} +
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            --volume "$PWD:/work" --workdir /work --entrypoint bash "ghcr.io/openwrt/sdk:$SDK_TAG" -ec '
+              bash packaging/index-feed.sh --test
+              mkdir core-root luci-root
+              /builder/staging_dir/host/bin/apk extract --allow-untrusted --no-chown \
+                --destination core-root packages/qosmate-*.apk
+              /builder/staging_dir/host/bin/apk extract --allow-untrusted --no-chown \
+                --destination luci-root packages/luci-app-qosmate-*.apk'
+          sh tests/core-sysupgrade.sh core-root
+          python3 tests/luci-package.py luci-root
+          for view in luci-root/www/luci-static/resources/view/qosmate/*.js; do
+            node --check "$view"
+          done
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: qosmate-packages
+          path: packages/*.apk
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency: qosmate-pages
+    steps:
+      - name: Check that this is still the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$latest" == "$RELEASE_TAG" ]] || {
+            echo "The feed follows the latest release ($latest); refusing to replace it with $RELEASE_TAG" >&2
+            exit 1
+          }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: qosmate-packages
+          path: packages
+      - name: Sign the package index
+        env:
+          APK_PRIVATE_KEY: ${{ secrets.APK_PRIVATE_KEY }}
+        run: |
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            --env APK_PRIVATE_KEY --volume "$PWD:/work" --workdir /work \
+            --entrypoint bash "ghcr.io/openwrt/sdk:$SDK_TAG" \
+            packaging/index-feed.sh --release
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
+        with:
+          path: site
+      - name: Publish the signed feed
+        id: deploy
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
