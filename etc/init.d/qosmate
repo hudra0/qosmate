@@ -2696,9 +2696,10 @@ auto_setup_detached() {
     # A new session is required, not just a background job: ash waits for children of the same
     # session in a command substitution, which is how callers read this function's output.
     if check_util setsid; then
-        # stdin is closed as well, otherwise the run keeps the caller's pipe open - for a request
-        # from the web UI that blocks the connection the UI then polls on
-        setsid "$QOSMATE_SERVICE_PATH" auto_setup_noninteractive "$1" >/dev/null 2>&1 <&- &
+        # stdin is /dev/null, otherwise the run keeps the caller's pipe open. For a request from
+        # the web UI, that blocks the connection the UI then polls on. With stdin closed instead,
+        # apk add cannot run the post-install script of the package it installs.
+        setsid "$QOSMATE_SERVICE_PATH" auto_setup_noninteractive "$1" >/dev/null 2>&1 </dev/null &
     else
         log_msg -warn "setsid is not available, running the auto-setup in the foreground."
         auto_setup_noninteractive "$1" >/dev/null 2>&1
