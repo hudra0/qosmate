@@ -492,7 +492,7 @@ get_gh_ref_data() {
     }
 
     local branches='' main_branch grep_ptrn='' \
-        gh_ref='' gh_ver_type='' gh_url_api ref_fetch_tmp_dir="/tmp/qosmate-gh" ref_fetch_rv=0 \
+        gh_ref='' gh_ver_type='' gh_url_api ref_fetch_tmp_dir="/tmp/qosmate-gh-$$" ref_fetch_rv=0 \
         prev_ref prev_ver_type prev_upd_channel prev_version \
         component="$1" gh_channel="$2" version="$3"
     
@@ -739,6 +739,10 @@ check_version() {
         apk --no-network list --installed qosmate luci-app-qosmate
         return $?
     fi
+    # Waiting for GitHub can take long. Release the lock rc.common has taken for this script, so that
+    # a restart by the hotplug script or by LuCI does not have to wait as well.
+    case "$action" in check_version|status) flock -u 1000 2>/dev/null; esac
+
     local origin notify_origin components='' components_arg='' component notify_component cv_version cv_upd_channel local_version \
         upd_avail='' no_print_tip=
 
@@ -2623,6 +2627,9 @@ try_auto_setup() {
     if [ -n "$noninteractive" ]; then
         speedtest_req=1
     else
+        # The answers can take long. Release the lock rc.common has taken for this script: a reload of
+        # qosmate would wait for it, and procd starts no reload of another service meanwhile.
+        flock -u 1000 2>/dev/null
         while :; do
             print_msg "Do you want to run a speed test or enter speeds manually? [test/manual]"
             read -r speed_choice
