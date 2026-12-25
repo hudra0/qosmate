@@ -1710,7 +1710,7 @@ try_migrate_config() {
 # 250 - error
 is_qosmate_active() {
     [ -n "$1" ] || { error_out "is_qosmate_active: specify WAN device"; return 250; }
-    tc qdisc show dev "$1" 2>/dev/null | grep -qE "hfsc|cake|htb" && \
+    list_qdiscs "$1" 2>/dev/null | grep -qE "hfsc|cake|htb" && \
         nft -t list table inet dscptag >/dev/null 2>&1
 }
 
