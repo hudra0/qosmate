@@ -444,6 +444,8 @@ QoSmate allows you to define custom DSCP (Differentiated Services Code Point) ma
 | class         | DSCP class to assign to matching packets. Determines how the traffic is prioritized in the QoS system. | enum (cs0, cs1, cs2, cs3, cs4, cs5, cs6, cs7, af11, af12, af13, af21, af22, af23, af31, af32, af33, af41, af42, af43, ef) |         |
 | counter       | Enable packet counting for this rule. Useful for monitoring and debugging.                             | boolean                                                                                                                   | 0       |
 
+A rule needs at least a protocol, an IP address or a port. Without any of them it marks nothing.
+
 #### Example rule configuration:
 ```
 config rule 
@@ -887,7 +889,7 @@ Custom rules are stored in `/etc/qosmate.d/custom_rules.nft` and are validated b
 #### Inline Rules (Integrated)
 Inline rules are stored in `/etc/qosmate.d/inline_dscptag.nft` and contain only nftables statements (no table/chain definitions). These rules are directly included in QoSmate's `dscptag` chain and run at hook `$NFT_HOOK` with priority `$NFT_PRIORITY`.
 
-> **Important**: Inline rules must contain only nftables statements. Do not include `table`, `chain`, `type`, `hook`, or `priority` keywords as they will cause validation errors.
+> **Important**: Inline rules must contain only nftables statements. Do not include `table`, `chain`, `type`, `hook`, or `priority` keywords as they will cause validation errors. Match interfaces with `iifname` and `oifname`. A rule with `iif` or `oif` keeps the whole firewall from loading at boot if the interface does not exist yet.
 
 ### Inline Rules Examples
 

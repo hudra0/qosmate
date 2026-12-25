@@ -2165,6 +2165,9 @@ start_service() {
         /etc/init.d/qosmate-autorate start
     fi
 
+    # qosmate.sh has logged why it left the include out
+    [ -s "$QOSMATE_NFT_INCLUDE" ] || { error_out "Service started without DSCP marking."; return 1; }
+
     log_msg "Service started"
 }
 
