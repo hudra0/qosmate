@@ -1944,45 +1944,56 @@ create_hotplug_script() {
 [ "$ACTION" = ifup ] && [ -n "$DEVICE" ] || exit 0
 
 . /lib/functions.sh
-config_load qosmate || {
-    logger -t qosmate -p user.err "Failed to load config."
-    exit 1
+
+# Ends the script unless qosmate has to be set up again
+check_setup() {
+    local qosmate_enabled wan ifindex='' setup_ifindex='' running_wan='' qdiscs
+
+    config_load qosmate || {
+        logger -t qosmate -p user.err "Failed to load config."
+        exit 1
+    }
+    config_get qosmate_enabled global enabled
+    [ "$qosmate_enabled" = 1 ] || {
+        logger -t qosmate "qosmate is disabled in the configuration. Not executing the script."
+        exit 0
+    }
+
+    # Not started since boot: leave the first start to the init script if the service is enabled.
+    # This file survives a reboot, so the first ifups arrive before the init script has run.
+    [ -d /tmp/qosmate ] || ! /etc/init.d/qosmate enabled || exit 0
+
+    # Decide on the WAN device, not on $DEVICE: several interfaces share one device (wan and wan_6
+    # on pppoe-wan), and WAN can be a lower device that no ifup names (eth1.7 under pppoe-wan).
+    # A reconnect or a network restart recreates the device with a new ifindex and without qdiscs.
+    config_get wan settings WAN
+    [ -r "/sys/class/net/$wan/ifindex" ] && read -r ifindex < "/sys/class/net/$wan/ifindex"
+    # No WAN device yet: the ifup of the interface on top of it follows once it exists
+    [ -n "$ifindex" ] || exit 0
+    [ -s /tmp/qosmate_wan ] && read -r running_wan < /tmp/qosmate_wan
+    [ -s /tmp/qosmate/wan_ifindex ] && read -r setup_ifindex < /tmp/qosmate/wan_ifindex
+
+    # The qdiscs must still be the ones qosmate set up: another tool may have replaced them
+    qdiscs=$(tc qdisc show dev "$wan" | cut -d' ' -f2,3; tc qdisc show dev "ifb-$wan" 2>/dev/null | cut -d' ' -f2,3)
+    [ "$qdiscs" = "$(cat /tmp/qosmate/qdiscs 2>/dev/null)" ] || setup_ifindex=''
+
+    # Custom or inline rules that are bound to a device (iif, oif, netdev hooks, flowtables) go stale
+    # when another device is recreated, so the ifup of any other device still restarts for them
+    if [ "$running_wan" = "$wan" ] && [ "$ifindex" = "$setup_ifindex" ] &&
+        { [ "$DEVICE" = "$wan" ] ||
+            ! grep -qsw -e iif -e oif -e device -e devices \
+                /etc/qosmate.d/custom_rules.nft /etc/qosmate.d/inline_dscptag.nft; }; then
+        [ "$DEVICE" = "$wan" ] &&
+            logger -t qosmate "Ignoring $ACTION of $INTERFACE ($DEVICE): qosmate is already set up on this device"
+        exit 0
+    fi
 }
-config_get qosmate_enabled global enabled
-[ "$qosmate_enabled" = 1 ] || {
-    logger -t qosmate "qosmate is disabled in the configuration. Not executing the script."
-    exit 0
-}
 
-# Not started since boot: leave the first start to the init script if the service is enabled.
-# This file survives a reboot, so the first ifups arrive before the init script has run.
-[ -d /tmp/qosmate ] || ! /etc/init.d/qosmate enabled || exit 0
-
-# Decide on the WAN device, not on $DEVICE: several interfaces share one device (wan and wan_6
-# on pppoe-wan), and WAN can be a lower device that no ifup names (eth1.7 under pppoe-wan).
-# A reconnect or a network restart recreates the device with a new ifindex and without qdiscs.
-config_get wan settings WAN
-ifindex='' setup_ifindex='' running_wan=''
-[ -r "/sys/class/net/$wan/ifindex" ] && read -r ifindex < "/sys/class/net/$wan/ifindex"
-# No WAN device yet: the ifup of the interface on top of it follows once it exists
-[ -n "$ifindex" ] || exit 0
-[ -s /tmp/qosmate_wan ] && read -r running_wan < /tmp/qosmate_wan
-[ -s /tmp/qosmate/wan_ifindex ] && read -r setup_ifindex < /tmp/qosmate/wan_ifindex
-
-# The qdiscs must still be the ones qosmate set up: another tool may have replaced them
-qdiscs=$(tc qdisc show dev "$wan" | cut -d' ' -f2,3; tc qdisc show dev "ifb-$wan" 2>/dev/null | cut -d' ' -f2,3)
-[ "$qdiscs" = "$(cat /tmp/qosmate/qdiscs 2>/dev/null)" ] || setup_ifindex=''
-
-# Custom or inline rules that are bound to a device (iif, oif, netdev hooks, flowtables) go stale
-# when another device is recreated, so the ifup of any other device still restarts for them
-if [ "$running_wan" = "$wan" ] && [ "$ifindex" = "$setup_ifindex" ] &&
-    { [ "$DEVICE" = "$wan" ] ||
-        ! grep -qsw -e iif -e oif -e device -e devices \
-            /etc/qosmate.d/custom_rules.nft /etc/qosmate.d/inline_dscptag.nft; }; then
-    [ "$DEVICE" = "$wan" ] &&
-        logger -t qosmate "Ignoring $ACTION of $INTERFACE ($DEVICE): qosmate is already set up on this device"
-    exit 0
-fi
+check_setup
+# While qosmate starts or stops, its setup looks incomplete as well. Wait for procd's lock on the
+# service and check again. The restart inherits the lock.
+exec 1000>/var/lock/procd_qosmate.lock && flock 1000
+check_setup
 
 logger -t qosmate "Reloading qosmate.sh due to $ACTION of $INTERFACE ($DEVICE)"
 /etc/init.d/qosmate restart
