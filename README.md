@@ -364,6 +364,7 @@ Enable Autorate via LuCI under **Network → QoSmate → Settings** using the "E
 | `adjust_up_factor` | Percentage multiplier for rate increases (102 = 2% increase). | `102` |
 | `adjust_down_factor` | Percentage multiplier for rate decreases (85 = 15% decrease). | `85` |
 | `log_changes` | Log every rate change to system log. Useful for debugging but may spam logs. | `0` |
+| `flash_history` | Keep up to 30 days of history for the Statistics tab in `/etc/qosmate.d/autorate_hourly.csv`. Written to flash once an hour. | `0` |
 
 ##### Rate Override Options
 
@@ -423,7 +424,7 @@ logread | grep qosmate-autorate
 #### Technical Notes
 
 - Autorate works with all supported QDisc types (CAKE, HFSC, HTB, Hybrid)
-- All runtime data is stored in `/tmp/`
+- All runtime data is stored in `/tmp/`, except for the optional long-term history (`flash_history`)
 - The daemon is managed by procd for automatic restart on failure
 - Rate changes are applied immediately via `tc` commands
 
@@ -842,6 +843,8 @@ ef 192.168 3074  # Shows connections matching IP "192.168" AND port "3074" AND D
 
 ### Adjustable View
 The table view can be customized using the zoom control, allowing you to adjust the display density based on your preferences and screen size.
+
+The number of listed connections can be limited. The browser remembers this choice. For all other browsers the default is `MAX_CONNECTIONS` in the `advanced` section of `/etc/config/qosmate` (0 = unlimited).
 
 ## Custom Rules Configuration
 Custom rules can be used to implement advanced features like rate limiting, domain-based traffic marking, or DSCP marking based on traffic rates and throughput thresholds using nftables syntax. QoSmate offers two distinct approaches for implementing custom nftables rules, each suited for different use cases and requirements:
