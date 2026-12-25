@@ -69,7 +69,7 @@ setup_game_qdisc() {
                { [ "$NETEM_DIRECTION" = "egress" ] && [ "$DIR" = "UP" ]; } || \
                { [ "$NETEM_DIRECTION" = "ingress" ] && [ "$DIR" = "DOWN" ]; }; then
 
-                NETEM_CMD="tc qdisc add dev \"$DEV\" parent 1:11 handle 10: netem limit $((4+9*RATE/8/500))"
+                NETEM_ARGS="limit $((4+9*RATE/8/500))"
 
                 # If jitter is set but delay is 0, force minimum delay of 1ms
                 if [ "$netemjitterms" -ne 0 ] && [ "$netemdelayms" -eq 0 ]; then
@@ -78,21 +78,22 @@ setup_game_qdisc() {
 
                 # Add delay parameter if set (either original or forced minimum)
                 if [ "$netemdelayms" -ne 0 ]; then
-                    NETEM_CMD="$NETEM_CMD delay ${netemdelayms}ms"
+                    NETEM_ARGS="$NETEM_ARGS delay ${netemdelayms}ms"
 
                     # Add jitter if set
                     if [ "$netemjitterms" -ne 0 ]; then
-                        NETEM_CMD="$NETEM_CMD ${netemjitterms}ms"
-                        NETEM_CMD="$NETEM_CMD distribution $netemdist"
+                        NETEM_ARGS="$NETEM_ARGS ${netemjitterms}ms"
+                        NETEM_ARGS="$NETEM_ARGS distribution $netemdist"
                     fi
                 fi
 
                 # Add packet loss if set
                 if [ "$pktlossp" != "none" ] && [ -n "$pktlossp" ]; then
-                    NETEM_CMD="$NETEM_CMD loss $pktlossp"
+                    NETEM_ARGS="$NETEM_ARGS loss $pktlossp"
                 fi
 
-                eval "$NETEM_CMD"
+                # shellcheck disable=SC2086
+                tc qdisc add dev "$DEV" parent 1:11 handle 10: netem $NETEM_ARGS
             else
                 # Direction mismatch: pfifo fallback without changing global gameqdisc
                 tc qdisc add dev "$DEV" parent 1:11 handle 10: pfifo limit $((PFIFOMIN+MAXDEL*RATE/8/PACKETSIZE))
