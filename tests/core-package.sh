@@ -87,6 +87,8 @@ test "$global_enabled" = 1
 # rc.common hides this failure from start callers. Activation must report it and roll back,
 # which removes the hotplug script that start_service creates before its checks.
 start() { return 0; }
+procd_open_service() { :; }
+procd_close_service() { :; }
 start_service() {
     test "$global_enabled" = 1 || exit 49
     : > "$QOSMATE_HOTPLUG_SCRIPT"
