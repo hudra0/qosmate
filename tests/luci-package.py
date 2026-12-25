@@ -28,5 +28,6 @@ settings = (views / "qosmate/settings.js").read_text()
 assert re.search(r"^const UI_VERSION = '[0-9][^']*-r[0-9]+';", settings, re.M)
 assert "const UI_UPD_CHANNEL = 'package';" in settings
 # The views start a packaged backend with activate, which the ACL has to allow.
-assert "['activate']" in settings
-assert "exec" in acl["read"]["file"]["/etc/init.d/qosmate"]
+assert "'activate'" in settings
+command = "/etc/init.d/qosmate" + (" service_detached activate" if "'service_detached'" in settings else "")
+assert any("exec" in acl[scope]["file"].get(command, []) for scope in ("read", "write"))
