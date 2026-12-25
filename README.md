@@ -987,7 +987,7 @@ Both Custom Rules and Inline Rules can be managed through the QoSmate web interf
 1. Navigate to **Network → QoSmate → Custom Rules**
 2. **Custom Rules (Full Table)**: Use the first textarea for complete nftables table definitions with chains and hooks
 3. **Inline Rules**: Use the second textarea for simple nftables statements that integrate with QoSmate's dscptag chain
-4. **Validation**: Both rule types are automatically validated before being applied
+4. **Validation**: Both rule types are automatically validated. Rules that nftables rejects are saved but not applied
 5. **Examples**: Each textarea includes collapsible examples to guide rule creation
 
 Additional management options:

@@ -1725,7 +1725,10 @@ validate_nft_file() {
     
     case "$file_type" in
         "full table rules")
-            if nft --check --file "$file_path" >> "$tmp_file" 2>&1; then
+            # Drop the loaded table within the same dry run: the new definitions can clash with
+            # its sets and meters. The loaded rules stay active.
+            if printf '%s\n' "table inet qosmate_custom" "delete table inet qosmate_custom" "include \"$file_path\"" |
+                    nft --check --file - >> "$tmp_file" 2>&1; then
                 echo "  - Syntax check PASSED." >> "$tmp_file"
                 return 0
             else
@@ -1778,6 +1781,8 @@ validate_inline_rules() {
     fi
 }
 
+# 1 - (optional) file with custom rules to check instead of the installed one
+# 2 - (optional) file with inline rules to check instead of the installed one
 validate_custom_rules() {
     local tmp_file="/tmp/qosmate_custom_rules_validation.txt"
     local fail=0
@@ -1785,16 +1790,12 @@ validate_custom_rules() {
     # Clear previous validation results
     true > "$tmp_file"
     
-    # Delete existing table before validation to avoid conflicts with existing sets/meters
-    echo "Deleting existing qosmate_custom table before validation..." >> "$tmp_file"
-    nft destroy table inet qosmate_custom
-    
     # Validate both rule types
-    if ! validate_nft_file "$QOSMATE_CUSTOM_RULES_FILE" "full table rules" "$tmp_file"; then
+    if ! validate_nft_file "${1:-"$QOSMATE_CUSTOM_RULES_FILE"}" "full table rules" "$tmp_file"; then
         fail=$((fail + 1))
     fi
     
-    if ! validate_nft_file "$QOSMATE_INLINE_RULES_FILE" "inline rules" "$tmp_file"; then
+    if ! validate_nft_file "${2:-"$QOSMATE_INLINE_RULES_FILE"}" "inline rules" "$tmp_file"; then
         fail=$((fail + 1))
     fi
     
