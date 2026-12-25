@@ -168,6 +168,18 @@ create_nft_sets() {
 # Create NFT sets
 SETS=$(create_nft_sets)
 
+# Makes a name usable in a quoted nft comment: nft knows no escape for a double quote and takes at
+# most 128 bytes, including what is added to the name.
+# 1 - name of the variable that holds the name
+# 2 - max length of the name
+fix_comment_name() {
+    local fcn_name
+    eval "fcn_name=\"\${$1}\""
+    case "$fcn_name" in *\"*) fcn_name="$(printf '%s' "$fcn_name" | tr -d '"')"; esac
+    [ "${#fcn_name}" -le "$2" ] || fcn_name="$(printf "%.${2}s" "$fcn_name")"
+    eval "$1=\"\${fcn_name}\""
+}
+
 # Create rules
 # shellcheck disable=SC2329
 create_nft_rule() {
@@ -215,6 +227,7 @@ create_nft_rule() {
     config_get_bool counter "$config" counter 0
     config_get_bool trace "$config" trace 0
     config_get name "$config" name
+    fix_comment_name name 123 # 'ipv4_' is added
     config_get_bool enabled "$config" enabled 1  # Default to enabled if not set
 
     # Check if the rule is enabled
@@ -480,6 +493,12 @@ create_nft_rule() {
         fi
     done
 
+    # Without a criterion only the comment would be left, and nft rejects the whole file
+    if [ -z "$rule_cmd$src_ip_v4$src_ip_v6$dest_ip_v4$dest_ip_v6" ] && [ "$counter$trace" = 00 ]; then
+        log_msg -warn "Rule '${name:-$config}' has nothing to match on - skipping"
+        return 0
+    fi
+
     # Build final rule(s) based on has_ipv4 and has_ipv6 flags
     local final_rule_v4=""
     local final_rule_v6=""
@@ -678,6 +697,7 @@ generate_ratelimit_rules() {
             log_msg -warn "Rate limit section '$section' has no name - skipping"
             return 0
         }
+        fix_comment_name name 119 # ' download' is added
         
         config_get download_limit "$section" download_limit "0"
         config_get upload_limit "$section" upload_limit "0"
@@ -967,7 +987,7 @@ fi
 # Inline Rules Check
 ##############################
 INLINE_FILE="/etc/qosmate.d/inline_dscptag.nft"
-INLINE_INCLUDE=""
+INLINE_RULES=""
 
 if [ -s "$INLINE_FILE" ]; then
     TMP_CHECK_FILE="$(mktemp)"
@@ -979,7 +999,8 @@ if [ -s "$INLINE_FILE" ]; then
     } > "$TMP_CHECK_FILE"
 
     if nft --check --file "$TMP_CHECK_FILE" 2>/dev/null; then
-        INLINE_INCLUDE="include \"$INLINE_FILE\""
+        # Copied, because fw4 would load an include together with later, unchecked changes of the file
+        INLINE_RULES="$(cat "$INLINE_FILE")"
     fi
     rm -f "$TMP_CHECK_FILE"
 fi
@@ -993,7 +1014,10 @@ if [ ! -d "/usr/share/nftables.d/ruleset-post" ]; then
     mkdir -p "/usr/share/nftables.d/ruleset-post"
 fi
 
-cat << DSCPEOF > /usr/share/nftables.d/ruleset-post/dscptag.nft
+DSCPTAG_FILE=/usr/share/nftables.d/ruleset-post/dscptag.nft
+DSCPTAG_NEW=/tmp/qosmate_dscptag.nft
+
+cat << DSCPEOF > "$DSCPTAG_NEW"
 
 define udpbulkport = {$UDPBULKPORT}
 define tcpbulkport = {$TCPBULKPORT}
@@ -1132,7 +1156,7 @@ ${SETS}
         $tcp_upgrade_rules
         
         # --- user inline rules begin ---
-        $INLINE_INCLUDE
+        $INLINE_RULES
         # --- user inline rules end   ---
         
 ${DYNAMIC_RULES}
@@ -1155,6 +1179,20 @@ ${DYNAMIC_RULES}
 $(generate_ratelimit_rules)
 }
 DSCPEOF
+
+# fw4 loads this file together with its own ruleset. With an error in it, the router would come up
+# without a firewall after a reboot, so nft has to accept the file before it is installed.
+if NFT_ERRORS="$(nft --check --file "$DSCPTAG_NEW" 2>&1)"; then
+    cat "$DSCPTAG_NEW" > "$DSCPTAG_FILE" || {
+        rm -f "$DSCPTAG_FILE" # half a file is as bad, e.g. on a full flash
+        log_msg -err "Failed to write '$DSCPTAG_FILE', DSCP marking stays off."
+    }
+    rm -f "$DSCPTAG_NEW"
+else
+    rm -f "$DSCPTAG_FILE"
+    # The rejected file stays, the line numbers in the message refer to it
+    log_msg -err "nft rejects the generated rules, DSCP marking stays off:" "$(printf '%s\n' "$NFT_ERRORS" | head -n 4)"
+fi
 
 setup_ingress_path
 
