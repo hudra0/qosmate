@@ -1117,6 +1117,9 @@ Available commands:
         expand_config   Expand the configuration with all possible options
         auto_setup_noninteractive   Automatically configure qosmate with no interaction
 ```
+
+`reload` sets QoSmate up again only if the configuration or the custom rules have changed since the last start. **Save & Apply** in LuCI does the same. Neither starts a stopped QoSmate. After changes on the command line, run `/etc/init.d/qosmate reload`. `restart` always sets everything up again.
+
 ### Update QoSmate
 QoSmate includes a flexible update system to keep your installation current with the latest features and improvements.
 

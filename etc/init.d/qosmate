@@ -76,6 +76,10 @@ QOSMATE_RUN_DIR=/tmp/qosmate
 QOSMATE_WAN_FILE=/tmp/qosmate_wan
 # ifindex of the WAN device at the last successful setup (the hotplug script repeats this path)
 QOSMATE_WAN_IFINDEX_FILE=${QOSMATE_RUN_DIR}/wan_ifindex
+# Kind and handle of the qdiscs that setup has created (the hotplug script repeats this path)
+QOSMATE_QDISCS_FILE=${QOSMATE_RUN_DIR}/qdiscs
+# Checksums of the files the running setup was made from
+QOSMATE_CONFIG_STATE_FILE=${QOSMATE_RUN_DIR}/config_state
 QOSMATE_AUTO_SETUP_OUTPUT=/tmp/qosmate_auto_setup_output.txt
 
 # Local path of JS files
@@ -2085,8 +2089,7 @@ activate() {
         uci -q revert qosmate.global.enabled
         return 1
     fi
-    # rc.common's start wrapper reports procd registration, even when setup fails.
-    start_service && return 0
+    run_registered start_service && return 0
     rv=$?
     uci set "qosmate.global.enabled=$previous" && uci commit qosmate ||
         error_out "Failed to restore qosmate.global.enabled after activation failed."
@@ -2106,7 +2109,7 @@ start_service() {
             [ -s "$QOSMATE_WAN_FILE" ] || return 0
             # qosmate is running: restart it with the new files. Only errors are shown, the rest
             # would fill several screens in the middle of apk's output.
-            pkgname='' restart >/dev/null
+            pkgname='' restart_service >/dev/null
             return $?
         fi
         try_mkdir -p "$QOSMATE_RUN_DIR"
@@ -2118,6 +2121,12 @@ start_service() {
         prepare_legacy_installation || return 1
         [ -n "$SERVICE_RESTARTED" ] && return 0 # see prepare_legacy_installation()
     fi
+
+    # Before the config is read, so that a change made from now on counts as not applied. procd has to
+    # report it, but rc.common registers the trigger only when the start is finished.
+    local cfg_state
+    ( procd_open_service qosmate "$QOSMATE_SERVICE_PATH"; procd_close_service )
+    cfg_state=$(config_state)
 
     load_and_fix_config || return 1
 
@@ -2157,8 +2166,7 @@ start_service() {
 
     [ -n "$wan_ifindex" ] && printf '%s\n' "$wan_ifindex" > "$QOSMATE_WAN_IFINDEX_FILE"
     # The qdiscs as set up, by kind and handle (the hotplug script compares them the same way)
-    { tc qdisc show dev "$WAN" | cut -d' ' -f2,3; tc qdisc show dev "ifb-$WAN" 2>/dev/null | cut -d' ' -f2,3; } \
-        > "${QOSMATE_RUN_DIR}/qdiscs"
+    list_qdiscs "$WAN" > "$QOSMATE_QDISCS_FILE"
 
     if [ "$UPD_CHANNEL" = package ]; then
         # A failed reload fails the start, so that activate can roll back
@@ -2180,6 +2188,7 @@ start_service() {
     # qosmate.sh has logged why it left the include out
     [ -s "$QOSMATE_NFT_INCLUDE" ] || { error_out "Service started without DSCP marking."; return 1; }
 
+    printf '%s\n' "$cfg_state" > "$QOSMATE_CONFIG_STATE_FILE"
     log_msg "Service started"
 }
 
@@ -2441,13 +2450,59 @@ status_service() {
 }
 
 restart() {
+    run_registered restart_service
+}
+
+# 'restart' without the registration, for a start that rc.common has already wrapped
+restart_service() {
     FROM_RESTART=1 DISABLE_ON_STOP=0 stop_service
     sleep 1 # Ensure all processes have been properly terminated
     start_service
 }
 
+# Runs a function like rc.common's start does, which registers the reload trigger with procd.
+# rc.common returns the result of the registration, this returns the result of the function.
+# 1 - function
+run_registered() {
+    local rv
+    procd_open_service qosmate "$QOSMATE_SERVICE_PATH"
+    "$1"
+    rv=$?
+    procd_close_service
+    return "$rv"
+}
+
+# LuCI announces every applied change of a config, procd then runs 'reload'
+service_triggers() {
+    procd_add_reload_trigger qosmate
+}
+
 reload_service() {
-    restart
+    if [ "$(uci -q get qosmate.global.enabled)" != 1 ]; then
+        # A stopped qosmate reads the config at its next start
+        [ -s "$QOSMATE_WAN_FILE" ] || return 0
+        stop
+        return $?
+    fi
+    is_setup_current || restart
+}
+
+# What a setup is made from
+config_state() {
+    md5sum "$QOSMATE_CFG_FILE" "$QOSMATE_CUSTOM_RULES_FILE" "$QOSMATE_INLINE_RULES_FILE" 2>/dev/null
+}
+
+# 1 - WAN device
+list_qdiscs() {
+    { tc qdisc show dev "$1"; tc qdisc show dev "ifb-$1"; } 2>/dev/null | cut -d' ' -f2,3
+}
+
+# The hotplug script or a manual restart may have applied the change already
+is_setup_current() {
+    [ -s "$QOSMATE_WAN_FILE" ] && [ -s "$QOSMATE_CONFIG_STATE_FILE" ] && [ -s "$QOSMATE_QDISCS_FILE" ] &&
+        [ "$(config_state)" = "$(cat "$QOSMATE_CONFIG_STATE_FILE")" ] &&
+        [ "$(list_qdiscs "$(cat "$QOSMATE_WAN_FILE")")" = "$(cat "$QOSMATE_QDISCS_FILE")" ] &&
+        nft -t list table inet dscptag >/dev/null 2>&1
 }
 
 # 1 - speedtest command
