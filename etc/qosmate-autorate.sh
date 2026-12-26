@@ -112,9 +112,10 @@ log_autorate() { logger -t qosmate-autorate "$1"; }
 # Consolidate RAM history into 10-min bucket summaries and append to flash
 # Buckets are based on timestamp (int(ts/600)) so gaps don't corrupt data
 # Flash format: ts,avg_ul,avg_dl,avg_a_ul,avg_a_dl,avg_lat,max_lat,avg_bl,avg_ulp,avg_dlp
+# The flash history outlives a reboot, so its timestamps are clock times instead of uptimes
 consolidate_to_flash() {
     [ ! -f "$AUTORATE_HISTORY_FILE" ] || [ ! -s "$AUTORATE_HISTORY_FILE" ] && return
-    awk -F',' '{
+    awk -F',' -v boot_time="$(sed -n 's/^btime //p' /proc/stat)" '{
         b = int($1 / 600)
         if(!(b in n)) keys[++kc] = b
         n[b]++; ul[b]+=$2; dl[b]+=$3; aul[b]+=$4; adl[b]+=$5
@@ -123,7 +124,7 @@ consolidate_to_flash() {
     } END {
         for(i=1; i<=kc; i++) { b=keys[i]
             printf "%s,%d,%d,%d,%d,%d,%d,%d,%d,%d\n",
-                ts[b], ul[b]/n[b], dl[b]/n[b], aul[b]/n[b], adl[b]/n[b],
+                boot_time + ts[b], ul[b]/n[b], dl[b]/n[b], aul[b]/n[b], adl[b]/n[b],
                 lat[b]/n[b], mlat[b], bl[b]/n[b], ulp[b]/n[b], dlp[b]/n[b]
         }
     }' "$AUTORATE_HISTORY_FILE" >> "$AUTORATE_FLASH_HISTORY"
