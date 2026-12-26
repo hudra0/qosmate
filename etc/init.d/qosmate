@@ -2580,9 +2580,18 @@ warn_if_overreported() {
 }
 
 auto_setup() {
+    local stopped_for_speedtest='' # set by try_auto_setup
     try_auto_setup "$@" && return 0
     error_out "auto-setup failed."
     uci revert qosmate 2>/dev/null
+    if [ -n "$stopped_for_speedtest" ]; then
+        # Quietly: LuCI shows only the last lines of the output, and they must still give the reason
+        if start_service >/dev/null 2>&1; then
+            print_msg "qosmate has been started again with the previous settings."
+        else
+            error_out "Failed to start qosmate again, see 'logread -e qosmate'."
+        fi
+    fi
     return 1
 }
 
@@ -2620,10 +2629,11 @@ try_auto_setup() {
     FINAL_INTERFACE=${L3_DEVICE:-$WAN_INTERFACE}
     print_msg "Detected WAN interface: $FINAL_INTERFACE"
 
-    # Stop qosmate if it's running
+    # Stop qosmate if it's running, but leave it enabled: auto_setup starts it again on failure
     if is_qosmate_active "$FINAL_INTERFACE"; then
         print_msg "Stopping qosmate for accurate speed test results..."
-        stop_service
+        DISABLE_ON_STOP=0 stop_service
+        stopped_for_speedtest=1
         sleep 5  # Give some time for the network to stabilize
     fi
 
